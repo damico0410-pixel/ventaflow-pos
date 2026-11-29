@@ -1079,7 +1079,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         sys.stdout.write("%s - [%s] %s\n" % (self.get_client_ip(), self.log_date_time_string(), fmt % args))
 
     def get_client_ip(self) -> str:
-        xff = self.headers.get('X-Forwarded-For', '')
+        xff = (getattr(self, 'headers', None) or {}).get('X-Forwarded-For', '')
         if xff:
             return xff.split(',')[0].strip()[:64]
         return (self.client_address[0] if self.client_address else '0.0.0.0')[:64]
