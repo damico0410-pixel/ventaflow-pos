@@ -153,14 +153,7 @@
       </section>
 
       <!-- Responsive Product Grid (2 cols mobile, 3 tablet, 4 desktop) -->
-      <section id="st-products" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5">
-    <div class="bg-white rounded-xl shadow p-4 flex flex-col items-center">
-        <img src="https://via.placeholder.com/150" alt="Demo product" class="w-full h-32 object-cover mb-2 rounded" />
-        <h3 class="font-bold text-lg">Producto Demo</h3>
-        <p class="text-sm text-gray-600">$10.00</p>
-        <button class="mt-2 px-4 py-1 st-grad text-white rounded hover:opacity-90" onclick="addToCartDemo()">Agregar al carrito</button>
-    </div>
-</section>
+      <section id="st-products" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5 sm:gap-5"></section>
     </main>
 
     <!-- ================= SECTION 2: ORDER TRACKING LOOKUP ================= -->
@@ -1397,27 +1390,5 @@
 
     initStore();
   </script>
-<script>
-function addToCartDemo(){
-  // Increment cart count UI
-  const countEl = document.getElementById('nav-cart-count');
-  let count = parseInt(countEl.textContent||'0');
-  count++;
-  countEl.textContent = count;
-  // Update total placeholder (assuming $ per item = 10)
-  const totalEl = document.getElementById('nav-cart-total');
-  const total = count * 10; // demo price
-  totalEl.textContent = `$ ${total}`;
-  totalEl.classList.remove('hidden');
-  // Show toast
-  const toast = document.getElementById('buyer-toast');
-  toast.classList.remove('opacity-0','-translate-y-8');
-  toast.classList.add('opacity-100','translate-y-0');
-  setTimeout(()=>{
-    toast.classList.remove('opacity-100','translate-y-0');
-    toast.classList.add('opacity-0','-translate-y-8');
-  },3000);
-}
-</script>
 </body>
 </html>

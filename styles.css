@@ -1,37 +1,73 @@
-/* Global premium UI styles */
-:root {
-  --bg-light: linear-gradient(135deg, #F5F3FF 0%, #FDF4FF 50%, #F3E8FF 100%);
-  --bg-dark: #1e1e2d;
-  --accent: #7C3AED;
-  --text-light: #2E1065;
-  --text-dark: #e0e0e0;
-}
+/* =========================================================
+   VentaFlow — Capa visual premium (segura, no rompe layouts)
+   Solo refina tipografía, bordes, sombras, foco y movimiento.
+   ========================================================= */
 
-@media (prefers-color-scheme: dark) {
-  body {
-    background: var(--bg-dark) !important;
-    color: var(--text-dark) !important;
+html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+body { font-feature-settings: "cv11", "ss01"; letter-spacing: -0.005em; }
+h1, h2, h3 { letter-spacing: -0.02em; }
+
+::selection { background: rgba(124, 58, 237, .18); color: inherit; }
+
+/* Scrollbar fina y elegante */
+* { scrollbar-width: thin; scrollbar-color: rgba(124,58,237,.35) transparent; }
+*::-webkit-scrollbar { width: 8px; height: 8px; }
+*::-webkit-scrollbar-thumb { background: rgba(124,58,237,.30); border-radius: 999px; }
+*::-webkit-scrollbar-thumb:hover { background: rgba(124,58,237,.55); }
+*::-webkit-scrollbar-track { background: transparent; }
+
+/* Botones: transición suave + feedback táctil */
+button, a[class*="rounded"] {
+  transition: transform .15s ease, box-shadow .2s ease, background-color .2s ease, color .2s ease, opacity .2s ease, border-color .2s ease;
+}
+button:not(:disabled):active { transform: scale(.97); }
+button:disabled { opacity: .55; cursor: not-allowed; }
+
+/* Campos de formulario: foco visible y profesional */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea {
+  transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease;
+}
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+select:focus, textarea:focus {
+  outline: none !important;
+  border-color: #7C3AED !important;
+  box-shadow: 0 0 0 4px rgba(124, 58, 237, .14) !important;
+}
+:focus-visible { outline: 2px solid #7C3AED; outline-offset: 2px; }
+input::placeholder, textarea::placeholder { color: #94A3B8; opacity: 1; }
+
+/* Tarjetas: sombras en capas más suaves y realistas */
+.shadow-sm { box-shadow: 0 1px 2px rgba(15,23,42,.04), 0 1px 3px rgba(15,23,42,.06) !important; }
+.shadow-md { box-shadow: 0 2px 4px rgba(15,23,42,.04), 0 6px 16px rgba(15,23,42,.08) !important; }
+.shadow-lg { box-shadow: 0 4px 8px rgba(15,23,42,.05), 0 14px 32px rgba(15,23,42,.10) !important; }
+.shadow-xl { box-shadow: 0 8px 16px rgba(15,23,42,.06), 0 24px 48px rgba(15,23,42,.12) !important; }
+.shadow-2xl { box-shadow: 0 12px 24px rgba(15,23,42,.08), 0 36px 72px rgba(15,23,42,.16) !important; }
+
+/* Bordes más finos y neutros */
+.border-slate-200, .border-slate-200\/80 { border-color: rgba(226,232,240,.9) !important; }
+
+/* Tarjetas con hover sutil (grillas de productos y KPIs) */
+#st-products > *, #ctrl-merchants-list > * {
+  transition: transform .2s ease, box-shadow .25s ease;
+}
+@media (hover: hover) {
+  #st-products > *:hover, #ctrl-merchants-list > *:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 6px 12px rgba(15,23,42,.06), 0 18px 36px rgba(124,58,237,.12) !important;
   }
 }
 
-body {
-  background: var(--bg-light);
-  color: var(--text-light);
-  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-}
+/* Imágenes de producto */
+#st-products img { transition: transform .4s ease; }
+@media (hover: hover) { #st-products > *:hover img { transform: scale(1.04); } }
 
-/* Header & Footer consistency */
-header, footer {
-  background: var(--accent);
-  color: white;
-}
+/* Encabezados fijos con efecto vidrio */
+header.sticky { backdrop-filter: saturate(180%) blur(14px); -webkit-backdrop-filter: saturate(180%) blur(14px); }
 
-/* Card shadow and hover */
-.card {
-  @apply bg-white rounded-xl shadow-md p-4 flex flex-col items-center transition-transform hover:scale-105;
-}
+/* Aparición suave de vistas */
+@keyframes vf-fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+main, #store-view, #ctrl-app-view, #auth-screen { animation: vf-fade-up .35s ease both; }
 
-/* Dark mode toggle button */
-#dark-mode-toggle {
-  cursor: pointer;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }
