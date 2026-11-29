@@ -1,0 +1,37 @@
+/* Global premium UI styles */
+:root {
+  --bg-light: linear-gradient(135deg, #F5F3FF 0%, #FDF4FF 50%, #F3E8FF 100%);
+  --bg-dark: #1e1e2d;
+  --accent: #7C3AED;
+  --text-light: #2E1065;
+  --text-dark: #e0e0e0;
+}
+
+@media (prefers-color-scheme: dark) {
+  body {
+    background: var(--bg-dark) !important;
+    color: var(--text-dark) !important;
+  }
+}
+
+body {
+  background: var(--bg-light);
+  color: var(--text-light);
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+}
+
+/* Header & Footer consistency */
+header, footer {
+  background: var(--accent);
+  color: white;
+}
+
+/* Card shadow and hover */
+.card {
+  @apply bg-white rounded-xl shadow-md p-4 flex flex-col items-center transition-transform hover:scale-105;
+}
+
+/* Dark mode toggle button */
+#dark-mode-toggle {
+  cursor: pointer;
+}

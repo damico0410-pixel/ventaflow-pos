@@ -41,6 +41,7 @@ IS_POSTGRES = bool(DATABASE_URL)
 
 # Lista blanca estricta de archivos estáticos públicos
 PUBLIC_STATIC_FILES = {
+    '/styles.css': 'text/css; charset=utf-8',
     '/index.html': 'text/html; charset=utf-8',
     '/tienda.html': 'text/html; charset=utf-8',
     '/seguimiento.html': 'text/html; charset=utf-8',
