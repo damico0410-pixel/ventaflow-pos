@@ -1,5 +1,8 @@
 __pycache__/
 *.pyc
 pos_saas.db
+pos_saas.db-wal
+pos_saas.db-shm
 config.json
+backups/
 .DS_Store

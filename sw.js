@@ -1,7 +1,17 @@
-const CACHE_NAME = 'ventaflow-pos-v7';
+const CACHE_NAME = 'ventaflow-pos-v8';
+const STATIC_PRECACHE = [
+  '/',
+  '/styles.css',
+  '/manifest.json',
+  '/icon.svg'
+];
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(STATIC_PRECACHE).catch(() => {}))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -13,11 +23,34 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Always hit network for API calls and dynamic routes
-  if (event.request.url.includes('/api/')) {
+  if (event.request.method !== 'GET') return;
+  let url;
+  try {
+    url = new URL(event.request.url);
+  } catch (_) {
     return;
   }
+  // Never intercept cross-origin CDNs (Tailwind, Google Fonts, Lucide, etc.) or API routes
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+    return;
+  }
+
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(event.request)
+      .then((res) => {
+        if (res && res.ok && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        return new Response('Sin conexión temporal. Verifica tu red e intenta de nuevo.', {
+          status: 503,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+        });
+      })
   );
 });

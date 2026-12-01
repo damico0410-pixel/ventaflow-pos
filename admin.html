@@ -23,7 +23,7 @@
       input, select, textarea { font-size: 14px; }
     }
   </style>
-<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/styles.css?v=8">
 </head>
 <body class="flex flex-col min-h-screen">
 
@@ -67,13 +67,16 @@
   <div id="ctrl-app-view" class="hidden flex-1 flex flex-col">
 
     <!-- Top Executive Navbar -->
-    <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-lg">
-      <div class="max-w-full mx-auto px-4 md:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-3">
+    <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-lg border-b border-white/10">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
           <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-violet-600 to-fuchsia-500 flex items-center justify-center text-lg shadow shrink-0">👑</div>
           <div class="min-w-0">
-            <h1 class="font-extrabold text-sm sm:text-base truncate">VentaFlow Control SaaS</h1>
-            <p class="text-[11px] text-slate-400 truncate">Auditoría de Suscripciones, Registrados y Pagos en Vivo</p>
+            <div class="flex items-center gap-2">
+              <h1 class="font-extrabold text-sm sm:text-base truncate">VentaFlow Control SaaS</h1>
+              <span id="ctrl-db-badge" class="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-extrabold">🟢 PostgreSQL Activo</span>
+            </div>
+            <p class="text-[11px] text-slate-400 truncate">Auditoría de Suscripciones, Registrados y Respaldo en Vivo</p>
           </div>
         </div>
 
@@ -93,14 +96,14 @@
       </div>
 
       <!-- Sub-navigation Tabs -->
-      <div class="max-w-full mx-auto px-4 md:px-6 lg:px-8 flex gap-2 pb-3 overflow-x-auto text-xs">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex gap-2 pb-3 overflow-x-auto text-xs">
         <button type="button" onclick="switchCtrlTab('merchants')" id="ctab-merchants" class="px-4 py-2 rounded-xl font-extrabold bg-white text-slate-900 shrink-0">🏪 Comercios Registrados</button>
         <button type="button" onclick="switchCtrlTab('payments')" id="ctab-payments" class="px-4 py-2 rounded-xl font-bold text-slate-300 hover:bg-white/10 shrink-0">💳 Historial de Abonos</button>
-        <button type="button" onclick="switchCtrlTab('config')" id="ctab-config" class="px-4 py-2 rounded-xl font-bold text-slate-300 hover:bg-white/10 shrink-0">⚙️ Ajustes de Cobro SaaS</button>
+        <button type="button" onclick="switchCtrlTab('config')" id="ctab-config" class="px-4 py-2 rounded-xl font-bold text-slate-300 hover:bg-white/10 shrink-0">⚙️ Cobros &amp; Respaldo Permanente</button>
       </div>
     </header>
 
-    <main class="max-w-full w-full mx-auto px-4 md:px-6 lg:px-8 py-6 space-y-6 flex-1">
+    <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 flex-1">
 
       <!-- KPI EXECUTIVE CARDS -->
       <section class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
@@ -156,6 +159,9 @@
             <button type="button" onclick="exportMerchantsCSV()" class="px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-extrabold rounded-xl text-xs shrink-0">
               📥 Excel .CSV
             </button>
+            <button type="button" onclick="downloadPlatformBackup()" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 font-extrabold rounded-xl text-xs shrink-0" title="Descargar copia completa de toda la plataforma">
+              🛡️ Respaldo .JSON
+            </button>
             <button type="button" onclick="openCreateFullModal()" class="px-4 py-2 bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:opacity-95 text-white font-extrabold rounded-xl text-xs shadow shrink-0">
               ✨ + Crear Cuenta Full
             </button>
@@ -208,6 +214,31 @@
             <button type="button" onclick="saveCtrlConfig()" class="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-2xl shadow">
               Guardar Configuración en PostgreSQL ✅
             </button>
+          </div>
+        </div>
+
+        <!-- CARD: PERMANENT PERSISTENCE & FULL PLATFORM BACKUP -->
+        <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4 text-xs sm:text-sm">
+          <div class="flex items-start justify-between gap-3 flex-wrap">
+            <div>
+              <h2 class="font-extrabold text-base text-slate-900">🛡️ Persistencia Permanente y Respaldo Global</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Descarga o restaura en 1 clic todas las cuentas, claves, tiendas, productos, pedidos y suscripciones.</p>
+            </div>
+            <span id="cfg-db-provider-pill" class="px-3 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800">PostgreSQL Activo</span>
+          </div>
+
+          <div id="cfg-db-advice" class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
+            Verificando motor de base de datos en Render...
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <button type="button" onclick="downloadPlatformBackup()" class="py-3 px-4 bg-violet-600 hover:bg-violet-500 text-white font-extrabold rounded-2xl shadow flex items-center justify-center gap-2">
+              <span>📥 Descargar Respaldo Global (.JSON)</span>
+            </button>
+            <label class="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-extrabold rounded-2xl cursor-pointer flex items-center justify-center gap-2 text-center">
+              <span>📤 Restaurar desde Archivo (.JSON)</span>
+              <input type="file" id="restore-backup-input" accept=".json,application/json" class="hidden" onchange="restorePlatformBackup(event)">
+            </label>
           </div>
         </div>
       </section>
@@ -387,6 +418,24 @@
         document.getElementById('cfg-mp-link').value = cfg.platform_mp_pay_link || '';
         document.getElementById('cfg-base-url').value = cfg.public_base_url || window.location.origin;
         document.getElementById('cfg-trial-days').value = cfg.trial_days ?? 3;
+
+        const dbProv = cfg.db_provider || 'sqlite';
+        const topBadge = document.getElementById('ctrl-db-badge');
+        const provPill = document.getElementById('cfg-db-provider-pill');
+        const advBox = document.getElementById('cfg-db-advice');
+        if (dbProv === 'neon_postgres' || dbProv === 'supabase_postgres' || dbProv === 'external_postgres') {
+          if (topBadge) topBadge.innerText = '🟢 PostgreSQL Permanente • Auto-Deploy ON';
+          if (provPill) { provPill.className = 'px-3 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800'; provPill.innerText = '🟢 PostgreSQL Permanente (Sin Vencimiento)'; }
+          if (advBox) advBox.innerHTML = '✅ <strong>Base de datos externa permanente activa:</strong> tus cuentas, productos y pedidos no se borran al actualizar Render ni tienen límite de 30 días.';
+        } else if (dbProv === 'render_postgres') {
+          if (topBadge) topBadge.innerText = '🟢 PostgreSQL Render • Auto-Deploy ON';
+          if (provPill) { provPill.className = 'px-3 py-1 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900'; provPill.innerText = '🟡 Render PostgreSQL Free (Ciclo 30 días)'; }
+          if (advBox) advBox.innerHTML = '💡 <strong>Tus datos NO se borran al redesplegar</strong> y las cuentas principales están blindadas en el servidor. Nota: el plan gratuito de PostgreSQL interno de Render dura 30 días; para dejarlo gratis de por vida sin límite de 30 días, puedes crear una base gratuita en <strong>Neon.tech</strong>, pegar su <code>DATABASE_URL</code> en Render → Environment y restaurar aquí tu respaldo <code>.JSON</code> en 1 clic.';
+        } else {
+          if (topBadge) topBadge.innerText = '🟡 SQLite Local';
+          if (provPill) { provPill.className = 'px-3 py-1 rounded-full text-[11px] font-extrabold bg-rose-100 text-rose-800'; provPill.innerText = '⚠️ SQLite Temporal'; }
+          if (advBox) advBox.innerHTML = '⚠️ Estás usando SQLite local. En Render conecta siempre una variable <code>DATABASE_URL</code> PostgreSQL.';
+        }
 
         renderMerchantsList();
         renderPaymentsList();
@@ -637,6 +686,43 @@
       a.download = `Comercios_VentaFlow_${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2500);
+    }
+
+    async function downloadPlatformBackup() {
+      try {
+        showCtrlToast('Generando respaldo completo de plataforma...');
+        const data = await ctrlApi('/api/admin/platform-backup');
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Respaldo_Global_VentaFlow_${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 2500);
+        showCtrlToast('¡Respaldo global descargado! 🛡️');
+      } catch (err) {
+        alert('No se pudo generar el respaldo: ' + err.message);
+      }
+    }
+
+    async function restorePlatformBackup(ev) {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (!file) return;
+      if (!confirm('¿Restaurar datos desde este respaldo .JSON? Se conservarán y sumarán cuentas, tiendas, productos y pedidos sin borrar datos nuevos.')) return;
+      try {
+        const text = await file.text();
+        const snapshot = JSON.parse(text);
+        showCtrlToast('Restaurando base de datos...');
+        const res = await ctrlApi('/api/admin/platform-restore', {
+          method: 'POST',
+          body: JSON.stringify({ snapshot })
+        });
+        showCtrlToast(`¡Restauración exitosa (${res.restored_users || 0} cuentas)! ✅`);
+        await loadControlData();
+      } catch (err) {
+        alert('Error al restaurar respaldo: ' + err.message);
+      }
     }
 
     loadControlData();

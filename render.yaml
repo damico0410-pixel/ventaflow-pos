@@ -3,6 +3,8 @@ services:
     name: ventaflow-pos
     env: python
     plan: free
+    autoDeploy: true
+    healthCheckPath: /api/health
     buildCommand: pip install -r requirements.txt
     startCommand: python server.py
     envVars:

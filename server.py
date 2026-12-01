@@ -34,10 +34,26 @@ PORT = int(os.environ.get('PORT', 8080))
 SUBSCRIPTION_PRICE = 10000
 SUBSCRIPTION_DAYS = 90  # 3 meses
 DEFAULT_TRIAL_DAYS = 3  # 3 días de prueba gratis automática al registrarse
-MAX_BODY_BYTES = 2_800_000  # Límite estricto anti-saturación de memoria (~2.7 MB)
+MAX_BODY_BYTES = 8_000_000  # Límite seguro anti-saturación (~8 MB, soporta backups completos)
 
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 IS_POSTGRES = bool(DATABASE_URL)
+
+
+def detect_db_provider() -> str:
+    if not IS_POSTGRES:
+        return 'sqlite'
+    try:
+        host = (urlparse(DATABASE_URL).hostname or '').lower()
+    except Exception:
+        host = ''
+    if 'neon.tech' in host:
+        return 'neon_postgres'
+    if 'supabase.' in host:
+        return 'supabase_postgres'
+    if host.startswith('dpg-') or '.render.com' in host or (host and '.' not in host):
+        return 'render_postgres'
+    return 'external_postgres'
 
 # Lista blanca estricta de archivos estáticos públicos
 PUBLIC_STATIC_FILES = {
@@ -853,19 +869,91 @@ def init_db():
 
     cfg = load_config(conn)
     admin_email = cfg['ADMIN_EMAIL'].strip().lower()
+    now_iso = utc_now().isoformat()
+    perm_exp_iso = (utc_now() + timedelta(days=3650)).isoformat()
+
     existing = c.execute('SELECT id FROM users WHERE email = ?', (admin_email,)).fetchone()
     if not existing:
-        now_iso = utc_now().isoformat()
-        exp_iso = (utc_now() + timedelta(days=3650)).isoformat()
         c.execute(
             '''INSERT INTO users (email, password_hash, recovery_pin_hash, role, store_name, subscription_status, subscription_expires_at, created_at)
                VALUES (?, ?, ?, 'admin', 'Admin Central POS', 'active', ?, ?)''',
-            (admin_email, hash_password(cfg['ADMIN_PASSWORD']), hash_password('0000'), exp_iso, now_iso)
+            (admin_email, hash_password(cfg['ADMIN_PASSWORD']), hash_password('0000'), perm_exp_iso, now_iso)
         )
         admin_id = c.lastrowid
         admin_slug = ensure_unique_slug(conn, 'admin-central-pos', admin_id)
         c.execute('INSERT INTO store_profiles (user_id, name, slug) VALUES (?, ?, ?)', (admin_id, 'Admin Central POS', admin_slug))
         conn.commit()
+    else:
+        c.execute(
+            "UPDATE users SET role = 'admin', subscription_status = 'active', is_trial = 0, subscription_expires_at = ? WHERE id = ?",
+            (perm_exp_iso, existing['id'])
+        )
+        conn.commit()
+
+    # Cuentas Full permanentes garantizadas (nunca sobrescriben clave ni datos si ya existen)
+    permanent_courtesy_accounts = [
+        ('hermana1@ventaflow.app', 'Hermana2026!', '2580', 'Boutique Hermana 1', 'boutique-hermana-1', True),
+        ('hermana2@ventaflow.app', 'Hermana2026!', '2580', 'Tienda Hermana 2', 'tienda-hermana-2', False),
+    ]
+    for p_email, p_pw, p_pin, p_store, p_slug_base, seed_samples in permanent_courtesy_accounts:
+        row_u = c.execute('SELECT id, mp_last_payment_id FROM users WHERE email = ?', (p_email,)).fetchone()
+        if not row_u:
+            pid_tag = f"courtesy_{secrets.token_hex(4)}"
+            c.execute(
+                '''INSERT INTO users (email, password_hash, recovery_pin_hash, role, store_name, subscription_status, subscription_expires_at, is_trial, mp_last_payment_id, created_at)
+                   VALUES (?, ?, ?, 'merchant', ?, 'active', ?, 0, ?, ?)''',
+                (p_email, hash_password(p_pw), hash_password(p_pin), p_store, perm_exp_iso, pid_tag, now_iso)
+            )
+            uid_new = c.lastrowid
+            slug_new = ensure_unique_slug(conn, p_slug_base, uid_new)
+            coupons_init = json.dumps([{'code': 'HOLA10', 'pct': 10, 'active': True}]) if seed_samples else '[]'
+            c.execute(
+                '''INSERT INTO store_profiles (user_id, name, slug, shipping_flat_rate, shipping_branch_rate, free_shipping_min, transfer_discount_pct, coupons_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
+                (uid_new, p_store, slug_new, 6500 if seed_samples else 0, 4200 if seed_samples else 0, 40000 if seed_samples else 0, 10 if seed_samples else 0, coupons_init)
+            )
+            c.execute(
+                '''INSERT OR IGNORE INTO subscription_payments (user_id, mp_payment_id, amount, status, raw_json, created_at)
+                   VALUES (?, ?, 0.0, 'approved', ?, ?)''',
+                (uid_new, pid_tag, json.dumps({'permanent_courtesy': True, 'days': 3650}), now_iso)
+            )
+            if seed_samples:
+                samples = [
+                    ("Crema Hidratante Facial Glow", "Fórmula ligera con ácido hialurónico y vitamina E. Hidratación profunda 24 hs.", 12500, 15500, 6800, "Cuidado Facial", 14, 3, "77910001"),
+                    ("Serum Vitamina C Iluminador 30ml", "Concentrado antioxidante iluminador con gotero dosificador.", 11200, 13900, 5900, "Cuidado Facial", 10, 3, "77910004"),
+                    ("Set Skincare Routine Rosas", "Limpiador + Tónico + Bruma hidratante para uso diario.", 22900, 26900, 12000, "Skincare", 8, 2, "77910006"),
+                    ("Buzo Oversize Lila Soft", "Algodón peinado frisado premium, corte cómodo.", 28500, 32900, 15000, "Indumentaria", 6, 2, "77910007"),
+                ]
+                for s_name, s_desc, s_price, s_comp, s_cost, s_cat, s_st, s_min, s_bar in samples:
+                    c.execute(
+                        '''INSERT INTO products (id, user_id, name, description, price, compare_price, cost_price, category, stock, min_stock, barcode, sku, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        ('prod_' + secrets.token_hex(6), uid_new, s_name, s_desc, s_price, s_comp, s_cost, s_cat, s_st, s_min, s_bar, s_bar, now_iso)
+                    )
+            conn.commit()
+        else:
+            uid_ex = row_u['id']
+            cur_pid = str(row_u['mp_last_payment_id'] or '')
+            new_pid = cur_pid if cur_pid.startswith('courtesy_') else f"courtesy_{secrets.token_hex(4)}"
+            c.execute(
+                "UPDATE users SET subscription_status = 'active', is_trial = 0, subscription_expires_at = ?, mp_last_payment_id = ? WHERE id = ?",
+                (perm_exp_iso, new_pid, uid_ex)
+            )
+            conn.commit()
+
+    # Limpieza automática de cuentas internas de auditoría técnica (@ventaflow.internal)
+    try:
+        junk_rows = c.execute("SELECT id FROM users WHERE email LIKE '%@ventaflow.internal' AND role != 'admin'").fetchall()
+        for jr in junk_rows:
+            jid = jr['id']
+            for tbl in ('sessions', 'products', 'customers', 'orders', 'expenses', 'subscription_payments', 'store_profiles'):
+                c.execute(f'DELETE FROM {tbl} WHERE user_id = ?', (jid,))
+            c.execute('DELETE FROM users WHERE id = ?', (jid,))
+        if junk_rows:
+            conn.commit()
+    except Exception:
+        if IS_POSTGRES:
+            conn.rollback()
 
     if os.path.exists(CONFIG_PATH):
         try:
@@ -1144,7 +1232,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_security_headers()
         self.send_header('Content-Type', content_type)
-        if route_path.endswith('.html') or route_path == '/sw.js':
+        if route_path.endswith('.html') or route_path.endswith('.css') or route_path == '/sw.js':
             self.send_header('Cache-Control', 'no-cache')
         else:
             self.send_header('Cache-Control', 'public, max-age=3600')
@@ -1259,8 +1347,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 trial_days = int(cfg.get('TRIAL_DAYS') or DEFAULT_TRIAL_DAYS)
                 self.send_json(200, {
                     'ok': True,
-                    'version': '7.0-ultra',
+                    'version': '8.0-permanent',
                     'database': 'postgresql' if IS_POSTGRES else 'sqlite',
+                    'db_provider': detect_db_provider(),
                     'mp_platform_configured': bool(cfg.get('PLATFORM_MP_ACCESS_TOKEN') or cfg.get('PLATFORM_MP_PAY_LINK')),
                     'smtp_configured': bool(cfg.get('SMTP_HOST') and cfg.get('SMTP_USER')),
                     'subscription_price': SUBSCRIPTION_PRICE,
@@ -1761,6 +1850,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'users': enriched_users,
                     'payments': [dict(p) for p in payments],
                     'config': {
+                        'database': 'postgresql' if IS_POSTGRES else 'sqlite',
+                        'db_provider': detect_db_provider(),
                         'mp_platform_configured': bool(cfg.get('PLATFORM_MP_ACCESS_TOKEN')),
                         'mp_token_masked': mask_secret(cfg.get('PLATFORM_MP_ACCESS_TOKEN', '')),
                         'platform_mp_pay_link': cfg.get('PLATFORM_MP_PAY_LINK', ''),
@@ -1769,6 +1860,44 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'smtp_host': cfg.get('SMTP_HOST', ''),
                         'smtp_user': cfg.get('SMTP_USER', '')
                     }
+                })
+            finally:
+                conn.close()
+            return
+
+        if path == '/api/admin/platform-backup':
+            conn = get_db()
+            try:
+                user = self.get_current_user(conn)
+                if not user or user['role'] != 'admin':
+                    self.send_json(403, {'error': 'Acceso exclusivo para administrador'})
+                    return
+                users_rows = [dict(r) for r in conn.execute('SELECT * FROM users ORDER BY id ASC').fetchall()]
+                prof_rows = []
+                for r in conn.execute('SELECT * FROM store_profiles ORDER BY user_id ASC').fetchall():
+                    d = dict(r)
+                    d['_mp_plain'] = decrypt_secret(d.get('mp_access_token') or '', conn)
+                    d['mp_access_token'] = ''
+                    prof_rows.append(d)
+                cfg = load_config(conn)
+                safe_settings = {
+                    k: cfg.get(k, '')
+                    for k in ('PLATFORM_MP_ACCESS_TOKEN', 'PLATFORM_MP_PAY_LINK', 'PUBLIC_BASE_URL', 'TRIAL_DAYS', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS')
+                    if cfg.get(k)
+                }
+                self.send_json(200, {
+                    'ok': True,
+                    'backup_format': 'ventaflow-platform-v8',
+                    'exported_at': utc_now().isoformat(),
+                    'db_provider': detect_db_provider(),
+                    'settings': safe_settings,
+                    'users': users_rows,
+                    'store_profiles': prof_rows,
+                    'products': [dict(r) for r in conn.execute('SELECT * FROM products').fetchall()],
+                    'customers': [dict(r) for r in conn.execute('SELECT * FROM customers').fetchall()],
+                    'orders': [dict(r) for r in conn.execute('SELECT * FROM orders').fetchall()],
+                    'expenses': [dict(r) for r in conn.execute('SELECT * FROM expenses').fetchall()],
+                    'subscription_payments': [dict(r) for r in conn.execute('SELECT * FROM subscription_payments').fetchall()],
                 })
             finally:
                 conn.close()
@@ -3304,6 +3433,197 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     updates['SMTP_PASS'] = body['smtp_pass'].strip()
                 save_config(updates, conn)
                 self.send_json(200, {'ok': True})
+            finally:
+                conn.close()
+            return
+
+        if path == '/api/admin/platform-restore':
+            conn = get_db()
+            try:
+                user = self.get_current_user(conn)
+                if not user or user['role'] != 'admin':
+                    self.send_json(403, {'error': 'Solo administrador'})
+                    return
+                snap = body.get('snapshot') if isinstance(body.get('snapshot'), dict) else body
+                if not isinstance(snap, dict) or not isinstance(snap.get('users'), list):
+                    self.send_json(400, {'error': 'Archivo de respaldo inválido.'})
+                    return
+
+                if isinstance(snap.get('settings'), dict) and snap['settings']:
+                    save_config(snap['settings'], conn)
+
+                uid_map = {}
+                now_iso = utc_now().isoformat()
+                for u in snap.get('users', []):
+                    em = str(u.get('email') or '').strip().lower()
+                    if not em or em.endswith('@ventaflow.internal'):
+                        continue
+                    old_id = u.get('id')
+                    ex = conn.execute('SELECT id FROM users WHERE email = ?', (em,)).fetchone()
+                    if ex:
+                        real_id = ex['id']
+                        conn.execute(
+                            '''UPDATE users
+                               SET password_hash = COALESCE(NULLIF(?, ''), password_hash),
+                                   recovery_pin_hash = COALESCE(NULLIF(?, ''), recovery_pin_hash),
+                                   store_name = COALESCE(NULLIF(?, ''), store_name),
+                                   subscription_status = COALESCE(NULLIF(?, ''), subscription_status),
+                                   subscription_expires_at = COALESCE(NULLIF(?, ''), subscription_expires_at),
+                                   is_trial = ?,
+                                   mp_last_payment_id = COALESCE(NULLIF(?, ''), mp_last_payment_id)
+                               WHERE id = ?''',
+                            (
+                                u.get('password_hash') or '',
+                                u.get('recovery_pin_hash') or '',
+                                u.get('store_name') or '',
+                                u.get('subscription_status') or 'active',
+                                u.get('subscription_expires_at') or '',
+                                int(u.get('is_trial') or 0),
+                                u.get('mp_last_payment_id') or '',
+                                real_id
+                            )
+                        )
+                    else:
+                        cur = conn.execute(
+                            '''INSERT INTO users (email, password_hash, recovery_pin_hash, role, store_name, subscription_status, subscription_expires_at, is_trial, mp_last_payment_id, created_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                            (
+                                em,
+                                u.get('password_hash') or hash_password('Tienda2026!'),
+                                u.get('recovery_pin_hash') or hash_password('2580'),
+                                u.get('role') or 'merchant',
+                                u.get('store_name') or 'Mi Tienda',
+                                u.get('subscription_status') or 'active',
+                                u.get('subscription_expires_at') or now_iso,
+                                int(u.get('is_trial') or 0),
+                                u.get('mp_last_payment_id') or '',
+                                u.get('created_at') or now_iso
+                            )
+                        )
+                        real_id = cur.lastrowid
+                    if old_id is not None:
+                        uid_map[old_id] = real_id
+                conn.commit()
+
+                prof_cols = [
+                    'name', 'slug', 'store_icon', 'logo_data_url', 'receipt_theme', 'app_palette',
+                    'custom_color', 'business_mode', 'phone', 'address', 'origin_postal_code', 'origin_province',
+                    'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol', 'tax_label',
+                    'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link', 'cash_on_delivery',
+                    'transfer_discount_pct', 'coupons_json', 'shipping_local_rate', 'shipping_regional_rate',
+                    'shipping_flat_rate', 'shipping_branch_rate', 'free_shipping_min', 'allow_pickup',
+                    'next_folio_number', 'receipt_footer_message', 'mp_access_token', 'staff_pin',
+                    'voice_accent', 'voice_template', 'voice_enabled'
+                ]
+                for sp in snap.get('store_profiles', []):
+                    real_uid = uid_map.get(sp.get('user_id'))
+                    if not real_uid:
+                        continue
+                    sp_copy = dict(sp)
+                    mp_plain = sp_copy.pop('_mp_plain', '') or ''
+                    sp_copy['mp_access_token'] = encrypt_secret(mp_plain, conn) if mp_plain else ''
+                    sp_copy['slug'] = ensure_unique_slug(conn, sp_copy.get('slug') or sp_copy.get('name') or 'tienda', real_uid)
+                    ex_p = conn.execute('SELECT user_id, mp_access_token FROM store_profiles WHERE user_id = ?', (real_uid,)).fetchone()
+                    if ex_p and not sp_copy['mp_access_token'] and ex_p['mp_access_token']:
+                        sp_copy['mp_access_token'] = ex_p['mp_access_token']
+                    vals = [sp_copy.get(col) for col in prof_cols]
+                    if ex_p:
+                        set_sql = ', '.join(f"{col} = ?" for col in prof_cols)
+                        conn.execute(f"UPDATE store_profiles SET {set_sql} WHERE user_id = ?", vals + [real_uid])
+                    else:
+                        ph = ', '.join(['?'] * (len(prof_cols) + 1))
+                        conn.execute(f"INSERT INTO store_profiles (user_id, {', '.join(prof_cols)}) VALUES ({ph})", [real_uid] + vals)
+                conn.commit()
+
+                for p in snap.get('products', []):
+                    real_uid = uid_map.get(p.get('user_id'))
+                    if not real_uid or not p.get('id'):
+                        continue
+                    conn.execute(
+                        '''INSERT OR IGNORE INTO products (id, user_id, name, description, price, compare_price, cost_price, category, stock, min_stock, barcode, sku, image_url, gallery_json, wholesale_min_qty, wholesale_price, variants_json, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        (
+                            p['id'], real_uid, p.get('name') or 'Producto', p.get('description') or '',
+                            float(p.get('price') or 0), float(p.get('compare_price') or 0), float(p.get('cost_price') or 0),
+                            p.get('category') or 'General', int(p.get('stock') or 0), int(p.get('min_stock') or 3),
+                            p.get('barcode') or '', p.get('sku') or '', p.get('image_url') or '',
+                            p.get('gallery_json') or '[]', int(p.get('wholesale_min_qty') or 0),
+                            float(p.get('wholesale_price') or 0), p.get('variants_json') or '[]',
+                            p.get('created_at') or now_iso
+                        )
+                    )
+
+                for c_row in snap.get('customers', []):
+                    real_uid = uid_map.get(c_row.get('user_id'))
+                    if not real_uid or not c_row.get('id'):
+                        continue
+                    conn.execute(
+                        '''INSERT OR IGNORE INTO customers (id, user_id, name, phone, address, postal_code, city, province, handle, notes, orders_count, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        (
+                            c_row['id'], real_uid, c_row.get('name') or 'Cliente', c_row.get('phone') or '',
+                            c_row.get('address') or '', c_row.get('postal_code') or '', c_row.get('city') or '',
+                            c_row.get('province') or '', c_row.get('handle') or '', c_row.get('notes') or '',
+                            int(c_row.get('orders_count') or 1), c_row.get('created_at') or now_iso
+                        )
+                    )
+
+                for o in snap.get('orders', []):
+                    real_uid = uid_map.get(o.get('user_id'))
+                    if not real_uid or not o.get('id') or not o.get('tracking_code'):
+                        continue
+                    conn.execute(
+                        '''INSERT OR IGNORE INTO orders (id, user_id, tracking_code, folio_number, customer_name, customer_phone, customer_address, customer_postal_code, customer_city, customer_province, branch_name, customer_handle, items_json, subtotal, discount_amount, discount_label, shipping_cost, tax_amount, total, total_cost, net_profit, payment_status, payment_method, mp_payment_id, mp_payment_link, transfer_proof_url, transfer_reference, delivery_method, dispatch_status, shipping_carrier, shipping_tracking, timeline_json, notes, source, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                        (
+                            o['id'], real_uid, o['tracking_code'], o.get('folio_number') or '1001',
+                            o.get('customer_name') or 'Cliente', o.get('customer_phone') or '',
+                            o.get('customer_address') or '', o.get('customer_postal_code') or '',
+                            o.get('customer_city') or '', o.get('customer_province') or '',
+                            o.get('branch_name') or '', o.get('customer_handle') or '',
+                            o.get('items_json') or '[]', float(o.get('subtotal') or 0),
+                            float(o.get('discount_amount') or 0), o.get('discount_label') or '',
+                            float(o.get('shipping_cost') or 0), float(o.get('tax_amount') or 0),
+                            float(o.get('total') or 0), float(o.get('total_cost') or 0),
+                            float(o.get('net_profit') or 0), o.get('payment_status') or 'pending',
+                            o.get('payment_method') or 'mercadopago', o.get('mp_payment_id') or '',
+                            o.get('mp_payment_link') or '', o.get('transfer_proof_url') or '',
+                            o.get('transfer_reference') or '', o.get('delivery_method') or 'delivery',
+                            o.get('dispatch_status') or 'to_prepare', o.get('shipping_carrier') or '',
+                            o.get('shipping_tracking') or '', o.get('timeline_json') or '[]',
+                            o.get('notes') or '', o.get('source') or 'pos', o.get('created_at') or now_iso
+                        )
+                    )
+
+                for ex_r in snap.get('expenses', []):
+                    real_uid = uid_map.get(ex_r.get('user_id'))
+                    if not real_uid or not ex_r.get('id'):
+                        continue
+                    conn.execute(
+                        '''INSERT OR IGNORE INTO expenses (id, user_id, category, description, amount, expense_date, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)''',
+                        (
+                            ex_r['id'], real_uid, ex_r.get('category') or 'Operativo',
+                            ex_r.get('description') or 'Gasto', float(ex_r.get('amount') or 0),
+                            ex_r.get('expense_date') or now_iso[:10], ex_r.get('created_at') or now_iso
+                        )
+                    )
+
+                for sp_pay in snap.get('subscription_payments', []):
+                    real_uid = uid_map.get(sp_pay.get('user_id'))
+                    if not real_uid or not sp_pay.get('mp_payment_id'):
+                        continue
+                    conn.execute(
+                        '''INSERT OR IGNORE INTO subscription_payments (user_id, mp_payment_id, amount, status, raw_json, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?)''',
+                        (
+                            real_uid, str(sp_pay['mp_payment_id']), float(sp_pay.get('amount') or 0),
+                            sp_pay.get('status') or 'approved', sp_pay.get('raw_json') or '{}',
+                            sp_pay.get('created_at') or now_iso
+                        )
+                    )
+                conn.commit()
+                self.send_json(200, {'ok': True, 'restored_users': len(uid_map)})
             finally:
                 conn.close()
             return
