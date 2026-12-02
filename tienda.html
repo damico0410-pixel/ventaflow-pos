@@ -898,7 +898,7 @@
                 ${Number(p.wholesale_min_qty) > 0 && Number(p.wholesale_price) > 0 ? `<span class="inline-block text-[10px] font-extrabold px-2 py-0.5 rounded-lg bg-amber-50 text-amber-900 border border-amber-200">📦 ${Number(p.wholesale_min_qty)}+ unid.: ${esc(fmt(p.wholesale_price))} c/u</span>` : ''}
 
                 ${out ? `
-                  <button type="button" disabled class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-400 font-bold text-xs cursor-not-allowed">Sin Stock</button>
+                  <button type="button" disabled class="w-full py-2.5 rounded-xl bg-slate-200 text-slate-600 font-bold text-xs cursor-not-allowed">Sin Stock</button>
                 ` : hasVariants ? `
                   <button type="button" onclick="openProductDetailModal('${safeId}')" class="w-full py-2.5 px-3 rounded-xl st-soft-bg st-text hover:opacity-90 font-extrabold text-xs sm:text-sm transition-all">
                     Elegir Opción (${availVars.length}) →

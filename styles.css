@@ -4,6 +4,7 @@
    ========================================================= */
 
 html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; }
+.hidden { display: none !important; }
 body { font-feature-settings: "cv11", "ss01"; letter-spacing: -0.005em; }
 h1, h2, h3 { letter-spacing: -0.02em; }
 
