@@ -1487,7 +1487,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('X-Permitted-Cross-Domain-Policies', 'none')
-        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
+        corp_val = 'cross-origin' if getattr(self, 'path', '').startswith('/og/') else 'same-origin'
+        self.send_header('Cross-Origin-Resource-Policy', corp_val)
         self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
         self.send_header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()')
         self.send_header('Cross-Origin-Opener-Policy', 'same-origin-allow-popups')
@@ -1621,6 +1622,34 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 return False
         return True
 
+    def serve_og_image(self, slug: str, head_only: bool = False):
+        conn = get_db()
+        try:
+            prof = conn.execute('SELECT user_id, logo_data_url FROM store_profiles WHERE lower(slug) = ?', (slug,)).fetchone()
+            src = (prof['logo_data_url'] if prof else '') or ''
+            if prof and not src:
+                pr = conn.execute("SELECT image_url FROM products WHERE user_id = ? AND image_url LIKE 'data:image/%' LIMIT 1", (prof['user_id'],)).fetchone()
+                src = (pr['image_url'] if pr else '') or ''
+        finally:
+            conn.close()
+        m = re.match(r'^data:(image/(?:png|jpeg|jpg|webp));base64,(.+)$', src, re.S)
+        if not m:
+            self.serve_static_allowlisted('/icon.svg', head_only=head_only)
+            return
+        try:
+            raw = base64.b64decode(m.group(2))
+        except Exception:
+            self.send_json(404, {'error': 'Imagen no disponible'})
+            return
+        self.send_response(200)
+        self.send_security_headers()
+        self.send_header('Content-Type', m.group(1).replace('jpg', 'jpeg'))
+        self.send_header('Cache-Control', 'public, max-age=3600')
+        self.send_header('Content-Length', str(len(raw)))
+        self.end_headers()
+        if not head_only:
+            self.wfile.write(raw)
+
     def do_HEAD(self):
         parsed = urlparse(self.path)
         path = parsed.path
@@ -1628,6 +1657,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_security_headers()
             self.end_headers()
+            return
+        if path.startswith('/og/') and path.endswith('.jpg'):
+            slug = re.sub(r'[^a-z0-9\-]', '', path[4:-4].lower())[:64]
+            self.serve_og_image(slug, head_only=True)
             return
         if path in ('/', ''):
             path = '/index.html'
@@ -2270,31 +2303,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         # Imagen Open Graph (logo de la tienda) para vista previa en WhatsApp / redes
         if path.startswith('/og/') and path.endswith('.jpg'):
             slug = re.sub(r'[^a-z0-9\-]', '', path[4:-4].lower())[:64]
-            conn = get_db()
-            try:
-                prof = conn.execute('SELECT user_id, logo_data_url FROM store_profiles WHERE lower(slug) = ?', (slug,)).fetchone()
-                src = (prof['logo_data_url'] if prof else '') or ''
-                if prof and not src:
-                    pr = conn.execute("SELECT image_url FROM products WHERE user_id = ? AND image_url LIKE 'data:image/%' LIMIT 1", (prof['user_id'],)).fetchone()
-                    src = (pr['image_url'] if pr else '') or ''
-            finally:
-                conn.close()
-            m = re.match(r'^data:(image/(?:png|jpeg|jpg|webp));base64,(.+)$', src, re.S)
-            if not m:
-                self.serve_static_allowlisted('/icon.svg')
-                return
-            try:
-                raw = base64.b64decode(m.group(2))
-            except Exception:
-                self.send_json(404, {'error': 'Imagen no disponible'})
-                return
-            self.send_response(200)
-            self.send_security_headers()
-            self.send_header('Content-Type', m.group(1).replace('jpg', 'jpeg'))
-            self.send_header('Cache-Control', 'public, max-age=3600')
-            self.send_header('Content-Length', str(len(raw)))
-            self.end_headers()
-            self.wfile.write(raw)
+            self.serve_og_image(slug, head_only=False)
             return
 
         if path.startswith('/tienda/') and len(path) > 8:
