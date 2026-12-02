@@ -1022,7 +1022,7 @@ def init_db():
 
     # Limpieza automática de cuentas internas de auditoría técnica (@ventaflow.internal)
     try:
-        junk_rows = c.execute("SELECT id FROM users WHERE email LIKE '%@ventaflow.internal' AND role != 'admin'").fetchall()
+        junk_rows = c.execute("SELECT id FROM users WHERE email LIKE ? AND role != 'admin'", ('%@ventaflow.internal',)).fetchall()
         for jr in junk_rows:
             jid = jr['id']
             for tbl in ('sessions', 'products', 'customers', 'orders', 'expenses', 'subscription_payments', 'store_profiles'):
