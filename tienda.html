@@ -1391,7 +1391,8 @@
 
         cart = [];
         updateCartBar();
-        initStore(); // refresh live stock silently
+        if (window.lucide) lucide.createIcons();
+    initStore(); // refresh live stock silently
         document.getElementById('success-modal').classList.remove('hidden');
 
         if (selectedPayMethod === 'mercadopago' && safePay) {
@@ -1408,6 +1409,7 @@
       }
     }
 
+    if (window.lucide) lucide.createIcons();
     initStore();
   </script>
 </body>

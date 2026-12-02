@@ -376,6 +376,7 @@
       localStorage.removeItem(SESSION_KEY);
       document.getElementById('ctrl-app-view').classList.add('hidden');
       document.getElementById('ctrl-login-view').classList.remove('hidden');
+      if (window.lucide) lucide.createIcons();
     }
 
     function switchCtrlTab(tab) {
@@ -393,6 +394,7 @@
       if (!token) {
         document.getElementById('ctrl-login-view').classList.remove('hidden');
         document.getElementById('ctrl-app-view').classList.add('hidden');
+        if (window.lucide) lucide.createIcons();
         return;
       }
       try {
@@ -444,6 +446,7 @@
       } catch (err) {
         document.getElementById('ctrl-app-view').classList.add('hidden');
         document.getElementById('ctrl-login-view').classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
       }
     }
 
