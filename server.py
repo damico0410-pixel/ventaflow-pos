@@ -437,11 +437,21 @@ class PgCursorWrapper:
             if s:
                 self._cur.execute(s)
 
+    @property
+    def rowcount(self):
+        return self._cur.rowcount
+
     def fetchone(self):
         return self._cur.fetchone()
 
     def fetchall(self):
         return self._cur.fetchall()
+
+    def close(self):
+        return self._cur.close()
+
+    def __getattr__(self, name):
+        return getattr(self._cur, name)
 
 
 class PgConnWrapper:
