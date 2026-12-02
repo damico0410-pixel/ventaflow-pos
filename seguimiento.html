@@ -40,7 +40,7 @@
       body { background: #ffffff !important; }
     }
   </style>
-<link rel="stylesheet" href="/styles.css?v=8">
+<link rel="stylesheet" href="/styles.css?v=9">
 </head>
 <body class="flex flex-col min-h-screen">
 
@@ -270,6 +270,10 @@
                   <input type="text" id="sa-branch" placeholder="Solo retiro en sucursal" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl">
                 </div>
               </div>
+              <div id="sa-phone-wrap" class="hidden">
+                <label class="text-xs font-semibold text-slate-600 block mb-1">Últimos 4 números de tu WhatsApp (seguridad anti-fraude) *</label>
+                <input type="text" id="sa-phone-last4" maxlength="4" inputmode="numeric" placeholder="Ej: 4521" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-mono font-bold tracking-widest">
+              </div>
               <button type="submit" class="w-full py-3 st-grad text-white font-extrabold rounded-2xl text-sm shadow">
                 Guardar Dirección Actualizada ✅
               </button>
@@ -345,6 +349,14 @@
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
+    }
+
+    function safeUrl(u) {
+      const s = String(u || '').trim();
+      if (/^https:\/\//i.test(s) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(s) || (s.startsWith('/') && !s.startsWith('//'))) {
+        return s;
+      }
+      return '';
     }
 
     function showToast(msg) {
@@ -441,8 +453,9 @@
         navigator.clipboard.writeText(currentGuide).catch(() => {});
         showToast(`Guía ${currentGuide} copiada • Abriendo correo...`);
       }
-      if (currentOfficialUrl) {
-        window.open(currentOfficialUrl, '_blank', 'noopener');
+      const safeOfficial = safeUrl(currentOfficialUrl);
+      if (safeOfficial) {
+        window.open(safeOfficial, '_blank', 'noopener,noreferrer');
       }
     }
 
@@ -454,8 +467,9 @@
     }
 
     async function payNowWithMercadoPago() {
-      if (currentMpLink) {
-        window.location.assign(currentMpLink);
+      const safeMp = safeUrl(currentMpLink);
+      if (safeMp) {
+        window.location.assign(safeMp);
         return;
       }
       if (!activeTrackingCode) return;
@@ -469,9 +483,10 @@
           body: '{}'
         });
         const data = await resp.json();
-        if (!resp.ok || !data.payment_link) throw new Error(data.error || 'No se pudo iniciar Mercado Pago');
-        currentMpLink = data.payment_link;
-        window.location.assign(currentMpLink);
+        const safeNew = safeUrl(data.payment_link);
+        if (!resp.ok || !safeNew) throw new Error(data.error || 'No se pudo iniciar Mercado Pago');
+        currentMpLink = safeNew;
+        window.location.assign(safeNew);
       } catch (err) {
         showToast(err.message);
         lbl.innerText = prev;
@@ -490,6 +505,7 @@
       const city = document.getElementById('sa-city').value.trim();
       const prov = document.getElementById('sa-prov').value.trim();
       const branch = document.getElementById('sa-branch').value.trim();
+      const phone_last4 = (document.getElementById('sa-phone-last4')?.value || '').trim();
       try {
         const resp = await fetch(`/api/public/track/${encodeURIComponent(activeTrackingCode)}/update-address`, {
           method: 'POST',
@@ -500,6 +516,7 @@
             customer_city: city,
             customer_province: prov,
             branch_name: branch,
+            phone_last4,
             delivery_method: branch ? 'branch' : 'delivery'
           })
         });
@@ -714,6 +731,12 @@
           document.getElementById('sa-city').value = o.customer_city || '';
           document.getElementById('sa-prov').value = o.customer_province || '';
           document.getElementById('sa-branch').value = o.branch_name || '';
+          const phWrap = document.getElementById('sa-phone-wrap');
+          const phInp = document.getElementById('sa-phone-last4');
+          if (phWrap && phInp) {
+            phWrap.classList.toggle('hidden', !o.requires_phone_last4);
+            phInp.required = Boolean(o.requires_phone_last4);
+          }
           if (missingAddr && o.delivery_method !== 'pickup') {
             document.getElementById('self-address-form').classList.remove('hidden');
           }
@@ -755,8 +778,9 @@
           }
 
           const eBtn = document.getElementById('btn-pay-ext');
-          if (s.external_pay_link) {
-            eBtn.href = s.external_pay_link;
+          const safeExt = safeUrl(s.external_pay_link);
+          if (safeExt) {
+            eBtn.href = safeExt;
             eBtn.classList.remove('hidden');
             anyPay = true;
           } else {

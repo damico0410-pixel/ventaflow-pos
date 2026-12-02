@@ -139,7 +139,7 @@
       }
     }
   </style>
-<link rel="stylesheet" href="/styles.css?v=8">
+<link rel="stylesheet" href="/styles.css?v=9">
 </head>
 <body class="antialiased flex flex-col items-center min-h-screen">
 
@@ -1213,7 +1213,7 @@
               <div class="grid grid-cols-2 gap-2">
                 <div>
                   <label class="font-bold text-slate-700 block mb-1">Nueva Clave (opc.)</label>
-                  <input type="password" id="sec-new-pw" placeholder="Mín. 4 caract." class="w-full min-w-0 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl">
+                  <input type="password" id="sec-new-pw" minlength="6" placeholder="Mín. 6 caract." class="w-full min-w-0 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl">
                 </div>
                 <div>
                   <label class="font-bold text-slate-700 block mb-1">PIN Secreto (opc.)</label>
@@ -1802,7 +1802,7 @@
         </div>
         <div>
           <label class="font-bold text-slate-700 block mb-1">Elige tu Nueva Contraseña *</label>
-          <input type="password" id="fp-new-pw" required placeholder="Mínimo 4 caracteres" class="w-full min-w-0 px-3 py-2.5 bg-purple-50/40 border border-purple-200 rounded-xl">
+          <input type="password" id="fp-new-pw" required minlength="6" placeholder="Mínimo 6 caracteres" class="w-full min-w-0 px-3 py-2.5 bg-purple-50/40 border border-purple-200 rounded-xl">
         </div>
 
         <div id="fp-feedback" class="hidden p-2.5 rounded-xl text-[11px] font-bold"></div>
@@ -2776,18 +2776,20 @@
 
       try {
         const data = await api('/api/subscription/create-checkout', { method: 'POST' });
-        if (data.init_point) {
+        const safeInit = String(data.init_point || '').trim();
+        if (/^https:\/\//i.test(safeInit) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(safeInit)) {
           msg.className = 'p-3 rounded-2xl text-xs font-semibold bg-sky-50 border border-sky-200 text-sky-900';
           msg.innerText = 'Redirigiendo a Mercado Pago dentro de la app... 💳';
           msg.classList.remove('hidden');
-          window.location.assign(data.init_point);
+          window.location.assign(safeInit);
           return;
         }
       } catch (err) {
         msg.className = 'p-3 rounded-2xl text-xs font-semibold bg-amber-50 border border-amber-200 text-amber-900';
         msg.innerText = err.message;
         msg.classList.remove('hidden');
-        if (err.data && err.data.demo_available) {
+        const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+        if (err.data && err.data.demo_available && (isLocalHost || currentUser?.role === 'admin')) {
           document.getElementById('btn-demo-activate').classList.remove('hidden');
         }
       } finally {

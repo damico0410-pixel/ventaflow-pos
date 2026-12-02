@@ -65,9 +65,73 @@ PUBLIC_STATIC_FILES = {
     '/manifest.json': 'application/manifest+json; charset=utf-8',
     '/sw.js': 'application/javascript; charset=utf-8',
     '/icon.svg': 'image/svg+xml',
+    '/robots.txt': 'text/plain; charset=utf-8',
 }
 
 MP_SUPPORTED_CURRENCIES = {'ARS', 'BRL', 'CLP', 'COP', 'MXN', 'PEN', 'UYU'}
+
+
+def sanitize_https_url(val, allow_local=False) -> str:
+    s = str(val or '').strip()[:512]
+    if not s:
+        return ''
+    low = s.lower()
+    if low.startswith('https://'):
+        return s
+    if allow_local and (low.startswith('http://localhost') or low.startswith('http://127.0.0.1')):
+        return s
+    return ''
+
+
+def sanitize_image_src(val, max_len=1_200_000) -> str:
+    s = str(val or '').strip()
+    if not s or len(s) > max_len:
+        return ''
+    low = s.lower()
+    if low.startswith('https://'):
+        return s[:1024]
+    if low.startswith('http://localhost') or low.startswith('http://127.0.0.1'):
+        return s[:512] if not IS_POSTGRES else ''
+    # Bloquea explícitamente data:image/svg+xml (XSS vía SVG embebido)
+    if re.match(r'^data:image/(png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$', s, re.IGNORECASE):
+        return s
+    return ''
+
+
+def is_valid_order_mp_payment(conn, order_row, pdata: dict, payment_id) -> bool:
+    if not order_row or not isinstance(pdata, dict):
+        return False
+    if pdata.get('status') != 'approved':
+        return False
+    if str(pdata.get('external_reference') or '') != f"order_{order_row['id']}":
+        return False
+    try:
+        paid_amt = float(pdata.get('transaction_amount') or 0)
+        expected_amt = float(order_row['total'] or 0)
+    except Exception:
+        return False
+    if expected_amt > 0 and (paid_amt + 0.05) < expected_amt:
+        return False
+    pid_str = str(payment_id or '').strip()
+    if pid_str:
+        dup = conn.execute('SELECT id FROM orders WHERE mp_payment_id = ? AND id != ?', (pid_str, order_row['id'])).fetchone()
+        if dup:
+            return False
+    return True
+
+
+def cleanup_expired_auth_tokens(conn):
+    try:
+        now_iso = utc_now().isoformat()
+        conn.execute('DELETE FROM sessions WHERE expires_at <= ?', (now_iso,))
+        conn.execute('DELETE FROM password_resets WHERE expires_at <= ?', (now_iso,))
+        conn.commit()
+    except Exception:
+        if IS_POSTGRES:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
 
 
 def utc_now():
@@ -281,14 +345,22 @@ class SecurityShield:
         if identifier:
             keys.append(f"id:{identifier.lower()[:80]}")
         with self._lock:
+            cutoff = now - 300
             for k in keys:
                 dq = self._failed_auth[k]
-                cutoff = now - 300
                 while dq and dq[0] < cutoff:
                     dq.popleft()
                 dq.append(now)
                 if len(dq) >= 6:
                     self._lockouts[k] = now + 300
+            if len(self._failed_auth) > 4000:
+                stale_fa = [k for k, v in self._failed_auth.items() if not v or v[-1] < cutoff]
+                for sk in stale_fa:
+                    del self._failed_auth[sk]
+            if len(self._lockouts) > 4000:
+                stale_lo = [k for k, until in self._lockouts.items() if until <= now]
+                for sk in stale_lo:
+                    del self._lockouts[sk]
 
     def clear_auth_failures(self, ip: str, identifier: str = ''):
         with self._lock:
@@ -435,7 +507,7 @@ def load_config(conn=None):
         "PLATFORM_MP_PAY_LINK": os.environ.get("PLATFORM_MP_PAY_LINK", ""),
         "PUBLIC_BASE_URL": os.environ.get("PUBLIC_BASE_URL", "") or os.environ.get("RENDER_EXTERNAL_URL", ""),
         "ADMIN_EMAIL": os.environ.get("ADMIN_EMAIL", "admin@comprobantespos.com"),
-        "ADMIN_PASSWORD": os.environ.get("ADMIN_PASSWORD", "admin1234"),
+        "ADMIN_PASSWORD": os.environ.get("ADMIN_PASSWORD", ""),
         "TRIAL_DAYS": str(os.environ.get("TRIAL_DAYS", DEFAULT_TRIAL_DAYS)),
         "SMTP_HOST": os.environ.get("SMTP_HOST", ""),
         "SMTP_PORT": os.environ.get("SMTP_PORT", "587"),
@@ -872,12 +944,15 @@ def init_db():
     now_iso = utc_now().isoformat()
     perm_exp_iso = (utc_now() + timedelta(days=3650)).isoformat()
 
-    existing = c.execute('SELECT id FROM users WHERE email = ?', (admin_email,)).fetchone()
+    existing = c.execute('SELECT id, recovery_pin_hash FROM users WHERE email = ?', (admin_email,)).fetchone()
     if not existing:
+        init_adm_pw = cfg['ADMIN_PASSWORD'] or secrets.token_urlsafe(12)
+        if not cfg['ADMIN_PASSWORD']:
+            print(f"[SECURITY] Cuenta admin inicial creada ({admin_email}). Define ADMIN_PASSWORD en Environment o usa clave generada: {init_adm_pw}")
         c.execute(
             '''INSERT INTO users (email, password_hash, recovery_pin_hash, role, store_name, subscription_status, subscription_expires_at, created_at)
-               VALUES (?, ?, ?, 'admin', 'Admin Central POS', 'active', ?, ?)''',
-            (admin_email, hash_password(cfg['ADMIN_PASSWORD']), hash_password('0000'), perm_exp_iso, now_iso)
+               VALUES (?, ?, '', 'admin', 'Admin Central POS', 'active', ?, ?)''',
+            (admin_email, hash_password(init_adm_pw), perm_exp_iso, now_iso)
         )
         admin_id = c.lastrowid
         admin_slug = ensure_unique_slug(conn, 'admin-central-pos', admin_id)
@@ -888,21 +963,25 @@ def init_db():
             "UPDATE users SET role = 'admin', subscription_status = 'active', is_trial = 0, subscription_expires_at = ? WHERE id = ?",
             (perm_exp_iso, existing['id'])
         )
+        if existing['recovery_pin_hash'] and verify_password('0000', existing['recovery_pin_hash']):
+            c.execute("UPDATE users SET recovery_pin_hash = '' WHERE id = ?", (existing['id'],))
         conn.commit()
 
-    # Cuentas Full permanentes garantizadas (nunca sobrescriben clave ni datos si ya existen)
+    # Cuentas Full permanentes garantizadas (nunca sobrescriben clave ni datos si ya existen; sin claves expuestas en código)
+    courtesy_init_pw = os.environ.get('COURTESY_INIT_PASSWORD', '').strip()
     permanent_courtesy_accounts = [
-        ('hermana1@ventaflow.app', 'Hermana2026!', '2580', 'Boutique Hermana 1', 'boutique-hermana-1', True),
-        ('hermana2@ventaflow.app', 'Hermana2026!', '2580', 'Tienda Hermana 2', 'tienda-hermana-2', False),
+        ('hermana1@ventaflow.app', 'Boutique Hermana 1', 'boutique-hermana-1', True),
+        ('hermana2@ventaflow.app', 'Tienda Hermana 2', 'tienda-hermana-2', False),
     ]
-    for p_email, p_pw, p_pin, p_store, p_slug_base, seed_samples in permanent_courtesy_accounts:
+    for p_email, p_store, p_slug_base, seed_samples in permanent_courtesy_accounts:
         row_u = c.execute('SELECT id, mp_last_payment_id FROM users WHERE email = ?', (p_email,)).fetchone()
         if not row_u:
+            p_pw = courtesy_init_pw or secrets.token_urlsafe(12)
             pid_tag = f"courtesy_{secrets.token_hex(4)}"
             c.execute(
                 '''INSERT INTO users (email, password_hash, recovery_pin_hash, role, store_name, subscription_status, subscription_expires_at, is_trial, mp_last_payment_id, created_at)
-                   VALUES (?, ?, ?, 'merchant', ?, 'active', ?, 0, ?, ?)''',
-                (p_email, hash_password(p_pw), hash_password(p_pin), p_store, perm_exp_iso, pid_tag, now_iso)
+                   VALUES (?, ?, '', 'merchant', ?, 'active', ?, 0, ?, ?)''',
+                (p_email, hash_password(p_pw), p_store, perm_exp_iso, pid_tag, now_iso)
             )
             uid_new = c.lastrowid
             slug_new = ensure_unique_slug(conn, p_slug_base, uid_new)
@@ -964,6 +1043,7 @@ def init_db():
         except Exception:
             pass
 
+    cleanup_expired_auth_tokens(conn)
     conn.close()
 
 
@@ -1135,10 +1215,15 @@ def start_keepalive_daemon():
         while True:
             time.sleep(540)
             try:
+                c = get_db()
+                try:
+                    cleanup_expired_auth_tokens(c)
+                finally:
+                    c.close()
                 cfg = load_config()
                 base = (cfg.get('PUBLIC_BASE_URL') or os.environ.get('RENDER_EXTERNAL_URL') or '').rstrip('/')
                 if base.startswith('https://'):
-                    req = urllib.request.Request(f"{base}/api/health", headers={'User-Agent': 'VentaFlow-KeepAlive/5.0'})
+                    req = urllib.request.Request(f"{base}/api/health", headers={'User-Agent': 'VentaFlow-KeepAlive/9.0'})
                     with urllib.request.urlopen(req, timeout=10) as _:
                         pass
             except Exception:
@@ -1167,21 +1252,67 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         sys.stdout.write("%s - [%s] %s\n" % (self.get_client_ip(), self.log_date_time_string(), fmt % args))
 
     def get_client_ip(self) -> str:
-        xff = (getattr(self, 'headers', None) or {}).get('X-Forwarded-For', '')
-        if xff:
-            return xff.split(',')[0].strip()[:64]
-        return (self.client_address[0] if self.client_address else '0.0.0.0')[:64]
+        peer_ip = (self.client_address[0] if self.client_address else '0.0.0.0')[:64]
+        is_trusted_proxy = (
+            peer_ip == '::1'
+            or peer_ip.startswith('127.')
+            or peer_ip.startswith('10.')
+            or peer_ip.startswith('192.168.')
+            or bool(re.match(r'^172\.(1[6-9]|2\d|3[0-1])\.', peer_ip))
+        )
+        hdrs = getattr(self, 'headers', None) or {}
+        if is_trusted_proxy:
+            tci = hdrs.get('True-Client-IP', '').strip()
+            if tci:
+                return tci[:64]
+            xff = hdrs.get('X-Forwarded-For', '').strip()
+            if xff:
+                # Toma el último salto agregado por el balanceador de Render (no falsificable por el cliente)
+                parts = [p.strip() for p in xff.split(',') if p.strip()]
+                if parts:
+                    return parts[-1][:64]
+        return peer_ip
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        if not origin:
+            return True
+        host = (self.headers.get('Host') or '').strip()
+        if host and (origin == f"https://{host}" or origin == f"http://{host}"):
+            return True
+        if origin.startswith('http://localhost:') or origin == 'http://localhost' or origin.startswith('http://127.0.0.1:') or origin == 'http://127.0.0.1':
+            return True
+        return False
+
+    def verify_mutation_security(self, path: str, require_json_if_body: bool = True) -> bool:
+        if path.startswith('/api/webhooks/'):
+            return True
+        origin = (self.headers.get('Origin') or '').strip()
+        if origin and not self.is_allowed_origin(origin):
+            self.send_json(403, {'error': 'Origen no autorizado.'})
+            return False
+        if require_json_if_body:
+            try:
+                length = int(self.headers.get('Content-Length', 0) or 0)
+            except Exception:
+                length = 0
+            if length > 0:
+                ctype = (self.headers.get('Content-Type') or '').lower()
+                if 'application/json' not in ctype:
+                    self.send_json(415, {'error': 'Se requiere Content-Type: application/json.'})
+                    return False
+        return True
 
     def send_security_headers(self):
         origin = self.headers.get('Origin', '')
-        host = self.headers.get('Host', '')
-        if origin and (host and (origin == f"https://{host}" or origin == f"http://{host}") or origin.startswith('http://localhost') or origin.startswith('http://127.0.0.1')):
+        if origin and self.is_allowed_origin(origin):
             self.send_header('Access-Control-Allow-Origin', origin)
             self.send_header('Vary', 'Origin')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
         self.send_header('X-Frame-Options', 'DENY')
         self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Permitted-Cross-Domain-Policies', 'none')
+        self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
         self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
         self.send_header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()')
         self.send_header('Cross-Origin-Opener-Policy', 'same-origin-allow-popups')
@@ -1347,7 +1478,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 trial_days = int(cfg.get('TRIAL_DAYS') or DEFAULT_TRIAL_DAYS)
                 self.send_json(200, {
                     'ok': True,
-                    'version': '8.0-permanent',
+                    'version': '9.0-fortress',
                     'database': 'postgresql' if IS_POSTGRES else 'sqlite',
                     'db_provider': detect_db_provider(),
                     'mp_platform_configured': bool(cfg.get('PLATFORM_MP_ACCESS_TOKEN') or cfg.get('PLATFORM_MP_PAY_LINK')),
@@ -1467,7 +1598,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 # Si tiene MP conectado, consulta pagos recientes aprobados en MP para pedidos pendientes con link
                 if mp_token:
                     pendings = conn.execute(
-                        "SELECT id, timeline_json FROM orders WHERE user_id = ? AND payment_status = 'pending' AND mp_payment_link != '' ORDER BY created_at DESC LIMIT 6",
+                        "SELECT id, total, timeline_json FROM orders WHERE user_id = ? AND payment_status = 'pending' AND mp_payment_link != '' ORDER BY created_at DESC LIMIT 6",
                         (user['id'],)
                     ).fetchall()
                     if pendings:
@@ -1481,12 +1612,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                             for po in pendings:
                                 if po['id'] in approved_by_ref:
                                     pay_obj = approved_by_ref[po['id']]
-                                    new_tl = append_timeline_event(po['timeline_json'], 'paid', 'Pago acreditado automáticamente por Mercado Pago', f"Operación #{pay_obj.get('id', '')}")
-                                    conn.execute(
-                                        "UPDATE orders SET payment_status = 'paid', mp_payment_id = ?, timeline_json = ? WHERE id = ?",
-                                        (str(pay_obj.get('id', '')), new_tl, po['id'])
-                                    )
-                                    newly_paid_ids.append(po['id'])
+                                    if is_valid_order_mp_payment(conn, po, pay_obj, pay_obj.get('id', '')):
+                                        new_tl = append_timeline_event(po['timeline_json'], 'paid', 'Pago acreditado automáticamente por Mercado Pago', f"Operación #{pay_obj.get('id', '')}")
+                                        conn.execute(
+                                            "UPDATE orders SET payment_status = 'paid', mp_payment_id = ?, timeline_json = ? WHERE id = ?",
+                                            (str(pay_obj.get('id', '')), new_tl, po['id'])
+                                        )
+                                        newly_paid_ids.append(po['id'])
                             if newly_paid_ids:
                                 conn.commit()
                         except Exception:
@@ -1555,15 +1687,16 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     results = res.get('results', [])
                     if results:
                         p = results[0]
-                        new_tl = append_timeline_event(order['timeline_json'], 'paid', 'Pago verificado en Mercado Pago', f"Operación #{p.get('id', '')}")
-                        conn.execute(
-                            "UPDATE orders SET payment_status = 'paid', mp_payment_id = ?, timeline_json = ? WHERE id = ?",
-                            (str(p.get('id', '')), new_tl, order_id)
-                        )
-                        conn.commit()
-                        updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
-                        self.send_json(200, {'paid': True, 'order': dict(updated), 'payment': p})
-                        return
+                        if is_valid_order_mp_payment(conn, order, p, p.get('id', '')):
+                            new_tl = append_timeline_event(order['timeline_json'], 'paid', 'Pago verificado en Mercado Pago', f"Operación #{p.get('id', '')}")
+                            conn.execute(
+                                "UPDATE orders SET payment_status = 'paid', mp_payment_id = ?, timeline_json = ? WHERE id = ?",
+                                (str(p.get('id', '')), new_tl, order_id)
+                            )
+                            conn.commit()
+                            updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
+                            self.send_json(200, {'paid': True, 'order': dict(updated), 'payment': p})
+                            return
                 except Exception as e:
                     self.send_json(502, {'error': f'Error consultando Mercado Pago: {str(e)}'})
                     return
@@ -1576,7 +1709,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         if path == '/api/mp/check-payments':
             conn = get_db()
             try:
-                user, _ = self.require_active_user(conn)
+                user, _ = self.require_active_user(conn, owner_only=True)
                 if not user:
                     return
                 profile = conn.execute('SELECT mp_access_token FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
@@ -1596,6 +1729,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path.startswith('/api/public/track/'):
+            ip = self.get_client_ip()
+            if not SHIELD.check_rate('pub_track_get', ip, limit=30, window_sec=60):
+                self.send_json(429, {'error': 'Demasiadas consultas de seguimiento. Aguarda unos segundos.'})
+                return
             tracking_code = re.sub(r'[^A-Z0-9\-]', '', path.split('/')[-1].strip().upper())[:24]
             query = parse_qs(parsed.query)
             ret_payment_id = (query.get('payment_id', [None])[0] or query.get('collection_id', [None])[0] or '').strip()
@@ -1603,6 +1740,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             try:
                 order = conn.execute('SELECT * FROM orders WHERE tracking_code = ?', (tracking_code,)).fetchone()
                 if not order:
+                    SHIELD.check_rate('pub_track_404', ip, limit=12, window_sec=60)
                     self.send_json(404, {'error': 'Pedido no encontrado'})
                     return
                 profile_full = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (order['user_id'],)).fetchone()
@@ -1613,7 +1751,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     if mp_tok:
                         try:
                             c_mp, pdata = mp_api_request('GET', f'/v1/payments/{ret_payment_id}', mp_tok)
-                            if c_mp == 200 and pdata.get('status') == 'approved' and pdata.get('external_reference') == f"order_{order['id']}":
+                            if c_mp == 200 and is_valid_order_mp_payment(conn, order, pdata, ret_payment_id):
                                 new_tl = append_timeline_event(order['timeline_json'], 'paid', 'Pago confirmado automáticamente por Mercado Pago', f"Operación #{ret_payment_id}")
                                 conn.execute(
                                     "UPDATE orders SET payment_status = 'paid', mp_payment_id = ?, timeline_json = ? WHERE id = ?",
@@ -1667,6 +1805,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'dispatch_status': order['dispatch_status'],
                         'shipping_carrier': order['shipping_carrier'],
                         'shipping_tracking': order['shipping_tracking'],
+                        'requires_phone_last4': len(re.sub(r'\D', '', order['customer_phone'] or '')) >= 4,
                         'timeline': tl,
                         'notes': order['notes'],
                         'created_at': order['created_at']
@@ -1926,6 +2065,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
         if not self.check_global_shield(path):
             return
+        if not self.verify_mutation_security(path, require_json_if_body=True):
+            return
 
         try:
             body = self.read_json_body()
@@ -1942,8 +2083,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             store_name = (body.get('store_name') or '').strip()[:80]
             recovery_pin = str(body.get('recovery_pin') or '').strip()[:32]
 
-            if not email or '@' not in email or len(password) < 4 or not store_name:
-                self.send_json(400, {'error': 'Completa correo válido, nombre de tienda y contraseña (mín. 4 caracteres).'})
+            if not email or '@' not in email or len(password) < 6 or not store_name:
+                self.send_json(400, {'error': 'Completa correo válido, nombre de tienda y contraseña (mín. 6 caracteres).'})
                 return
             if len(recovery_pin) < 4:
                 self.send_json(400, {'error': 'Elige un PIN Secreto de Recuperación de al menos 4 dígitos para poder recuperar tu clave sin depender de soporte.'})
@@ -2137,8 +2278,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 self.send_json(429, {'error': f'Por seguridad anti-fuerza bruta, espera {wait_s}s antes de intentar de nuevo.'})
                 return
 
-            if not email or len(new_password) < 4:
-                self.send_json(400, {'error': 'Ingresa tu correo y una nueva contraseña de al menos 4 caracteres.'})
+            if not email or len(new_password) < 6:
+                self.send_json(400, {'error': 'Ingresa tu correo y una nueva contraseña de al menos 6 caracteres.'})
                 return
 
             conn = get_db()
@@ -2150,7 +2291,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 verified = False
-                if recovery_pin and user['recovery_pin_hash'] and verify_password(recovery_pin, user['recovery_pin_hash']):
+                if recovery_pin and user['role'] != 'admin' and user['recovery_pin_hash'] and verify_password(recovery_pin, user['recovery_pin_hash']):
                     verified = True
                 elif email_code:
                     pr = conn.execute('SELECT * FROM password_resets WHERE email = ?', (email,)).fetchone()
@@ -2164,7 +2305,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 if not verified:
                     SHIELD.record_auth_failure(ip, f"reset:{email}")
-                    if not user['recovery_pin_hash']:
+                    if user['role'] == 'admin' and recovery_pin:
+                        self.send_json(403, {'error': 'Por seguridad, el administrador solo puede cambiar su clave desde el panel autenticado o por correo SMTP.'})
+                    elif not user['recovery_pin_hash']:
                         self.send_json(400, {'error': 'Esta cuenta aún no tenía PIN Secreto configurado.'})
                     else:
                         self.send_json(401, {'error': 'PIN Secreto de Recuperación incorrecto.'})
@@ -2222,8 +2365,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     SHIELD.record_auth_failure(ip, user['email'])
                     self.send_json(401, {'error': 'Tu contraseña actual es incorrecta.'})
                     return
-                if new_pw and len(new_pw) < 4:
-                    self.send_json(400, {'error': 'La nueva contraseña debe tener al menos 4 caracteres.'})
+                if new_pw and len(new_pw) < 6:
+                    self.send_json(400, {'error': 'La nueva contraseña debe tener al menos 6 caracteres.'})
                     return
                 if new_pin and len(new_pin) < 4:
                     self.send_json(400, {'error': 'El PIN de recuperación debe tener al menos 4 dígitos.'})
@@ -2231,6 +2374,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 if new_pw:
                     conn.execute('UPDATE users SET password_hash = ? WHERE id = ?', (hash_password(new_pw), user['id']))
+                    auth_h = self.headers.get('Authorization', '')
+                    curr_tok = auth_h[7:].strip() if auth_h.startswith('Bearer ') else ''
+                    conn.execute('DELETE FROM sessions WHERE user_id = ? AND token != ?', (user['id'], curr_tok))
                 if new_pin:
                     conn.execute('UPDATE users SET recovery_pin_hash = ? WHERE id = ?', (hash_password(new_pin), user['id']))
                 conn.commit()
@@ -2336,11 +2482,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(401, {'error': 'No autenticado'})
                     return
                 cfg = load_config(conn)
-                if cfg.get('PLATFORM_MP_ACCESS_TOKEN') and user['role'] != 'admin':
-                    self.send_json(403, {'error': 'Simulación deshabilitada cuando hay token real configurado.'})
+                in_cloud = bool(IS_POSTGRES or os.environ.get('RENDER'))
+                if (in_cloud or cfg.get('PLATFORM_MP_ACCESS_TOKEN') or cfg.get('PLATFORM_MP_PAY_LINK')) and user['role'] != 'admin':
+                    self.send_json(403, {'error': 'Simulación deshabilitada en producción. Abona por Mercado Pago para activar automáticamente.'})
                     return
-                pid = f"demo_{secrets.token_hex(5)}"
-                activate_user_subscription(conn, user['id'], pid, SUBSCRIPTION_PRICE, {'demo': True})
+                pid = f"courtesy_demo_{secrets.token_hex(5)}"
+                activate_user_subscription(conn, user['id'], pid, 0.0, {'demo': True})
                 updated = conn.execute('SELECT * FROM users WHERE id = ?', (user['id'],)).fetchone()
                 status, days_left, exp_str, is_trial = compute_subscription_info(updated)
                 self.send_json(200, {
@@ -2404,8 +2551,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         ref = str(pdata.get('external_reference') or '')
                         if ref.startswith('order_'):
                             oid = ref[6:]
-                            ord_row = conn.execute('SELECT id, payment_status, timeline_json FROM orders WHERE id = ? AND user_id = ?', (oid, owner_id)).fetchone()
-                            if ord_row and ord_row['payment_status'] != 'paid':
+                            ord_row = conn.execute('SELECT id, total, payment_status, timeline_json FROM orders WHERE id = ? AND user_id = ?', (oid, owner_id)).fetchone()
+                            if ord_row and ord_row['payment_status'] != 'paid' and is_valid_order_mp_payment(conn, ord_row, pdata, payment_id):
                                 new_tl = append_timeline_event(ord_row['timeline_json'], 'paid', 'Pago acreditado automáticamente por Mercado Pago', f"Operación #{payment_id}")
                                 conn.execute(
                                     "UPDATE orders SET payment_status = 'paid', mp_payment_id = ?, timeline_json = ? WHERE id = ?",
@@ -2428,7 +2575,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 pid = 'prod_' + secrets.token_hex(6)
                 now_iso = utc_now().isoformat()
                 variants = body.get('variants') if isinstance(body.get('variants'), list) else []
-                gallery = [str(g).strip() for g in (body.get('gallery') or []) if str(g).strip().startswith('data:image/') or str(g).strip().startswith('http')][:4]
+                gallery = [g for g in (sanitize_image_src(x) for x in (body.get('gallery') or [])) if g][:4]
+                clean_img_url = sanitize_image_src(body.get('image_url') or '')
                 stock_val = max(0, int(body.get('stock') or 0))
                 if variants:
                     stock_val = sum(max(0, int(v.get('stock') or 0)) for v in variants)
@@ -2449,7 +2597,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         max(0, int(body.get('min_stock') or 3)),
                         (body.get('barcode') or '').strip()[:64],
                         (body.get('sku') or body.get('barcode') or '').strip()[:64],
-                        (body.get('image_url') or '').strip(),
+                        clean_img_url,
                         json.dumps(gallery, ensure_ascii=False),
                         json.dumps(variants, ensure_ascii=False),
                         now_iso
@@ -2600,7 +2748,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 folio_num = (profile['next_folio_number'] if profile else 1001)
                 folio_str = '#' + str(folio_num).zfill(6)
                 oid = 'ord_' + secrets.token_hex(6)
-                tracking_code = 'PED-' + secrets.token_hex(3).upper()
+                tracking_code = 'PED-' + secrets.token_hex(5).upper()
                 now_iso = utc_now().isoformat()
 
                 cname = (body.get('customer_name') or 'Cliente').strip()[:100]
@@ -2840,6 +2988,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(400, {'error': 'El paquete ya salió a despacho y no admite cambio de domicilio.'})
                     return
 
+                order_phone_digits = re.sub(r'\D', '', order['customer_phone'] or '')
+                if len(order_phone_digits) >= 4:
+                    provided_last4 = re.sub(r'\D', '', str(body.get('phone_last4') or ''))[-4:]
+                    if provided_last4 != order_phone_digits[-4:]:
+                        self.send_json(403, {'error': 'Por seguridad, ingresa los últimos 4 números del WhatsApp con el que hiciste el pedido.'})
+                        return
+
                 caddr = (body.get('customer_address') or '').strip()[:220]
                 ccp = (body.get('customer_postal_code') or '').strip()[:16]
                 ccity = (body.get('customer_city') or '').strip()[:80]
@@ -2880,10 +3035,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 self.send_json(429, {'error': 'Demasiados intentos. Aguarda un minuto.'})
                 return
             tcode = re.sub(r'[^A-Z0-9\-]', '', path.split('/')[4].strip().upper())[:24]
-            proof_data = str(body.get('proof_data_url') or '').strip()
+            proof_data = sanitize_image_src(body.get('proof_data_url') or '', max_len=950_000)
             ref_txt = (body.get('transfer_reference') or '').strip()[:120]
-            if not proof_data.startswith('data:image/') or len(proof_data) > 950_000:
-                self.send_json(400, {'error': 'Adjunta una imagen válida del comprobante.'})
+            if not proof_data or not proof_data.startswith('data:image/'):
+                self.send_json(400, {'error': 'Adjunta una imagen válida del comprobante (JPG, PNG o WEBP).'})
                 return
             conn = get_db()
             try:
@@ -3148,7 +3303,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 folio_num = int(profile['next_folio_number'] or 1001)
                 folio_str = '#' + str(folio_num).zfill(6)
                 oid = 'ord_' + secrets.token_hex(6)
-                tracking_code = 'PED-' + secrets.token_hex(3).upper()
+                tracking_code = 'PED-' + secrets.token_hex(5).upper()
                 now_iso = utc_now().isoformat()
                 net_profit = net_merchandise - total_cost
 
@@ -3320,8 +3475,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 days_val = max(1, min(3650, int(body.get('days') or 365)))
                 is_courtesy = bool(body.get('courtesy', True))
 
-                if not email or '@' not in email or len(password) < 4 or not store_name:
-                    self.send_json(400, {'error': 'Completa correo, contraseña (mín. 4 caracteres) y nombre de tienda.'})
+                if not email or '@' not in email or len(password) < 6 or not store_name:
+                    self.send_json(400, {'error': 'Completa correo, contraseña (mín. 6 caracteres) y nombre de tienda.'})
                     return
 
                 existing = conn.execute('SELECT id FROM users WHERE email = ?', (email,)).fetchone()
@@ -3389,8 +3544,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 target_id = int(body.get('user_id') or 0)
                 new_pw = (body.get('new_password') or '').strip()
                 new_pin = (body.get('recovery_pin') or '').strip()
-                if len(new_pw) < 4:
-                    self.send_json(400, {'error': 'La nueva clave debe tener al menos 4 caracteres.'})
+                if len(new_pw) < 6:
+                    self.send_json(400, {'error': 'La nueva clave debe tener al menos 6 caracteres.'})
                     return
                 if new_pin and len(new_pin) >= 4:
                     conn.execute(
@@ -3420,9 +3575,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if 'platform_mp_token' in body and body['platform_mp_token'].strip():
                     updates['PLATFORM_MP_ACCESS_TOKEN'] = body['platform_mp_token'].strip()
                 if 'platform_mp_pay_link' in body:
-                    updates['PLATFORM_MP_PAY_LINK'] = body['platform_mp_pay_link'].strip()
+                    updates['PLATFORM_MP_PAY_LINK'] = sanitize_https_url(body['platform_mp_pay_link'])
                 if 'public_base_url' in body:
-                    updates['PUBLIC_BASE_URL'] = body['public_base_url'].strip()
+                    updates['PUBLIC_BASE_URL'] = sanitize_https_url(body['public_base_url'], allow_local=not IS_POSTGRES)
                 if 'trial_days' in body:
                     updates['TRIAL_DAYS'] = str(max(0, int(body['trial_days'] or 0)))
                 if 'smtp_host' in body:
@@ -3489,8 +3644,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                             (
                                 em,
-                                u.get('password_hash') or hash_password('Tienda2026!'),
-                                u.get('recovery_pin_hash') or hash_password('2580'),
+                                u.get('password_hash') or hash_password(secrets.token_urlsafe(12)),
+                                u.get('recovery_pin_hash') or '',
                                 u.get('role') or 'merchant',
                                 u.get('store_name') or 'Mi Tienda',
                                 u.get('subscription_status') or 'active',
@@ -3636,6 +3791,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
         if not self.check_global_shield(path):
             return
+        if not self.verify_mutation_security(path, require_json_if_body=True):
+            return
 
         try:
             body = self.read_json_body()
@@ -3651,6 +3808,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
                 if 'slug' in body and str(body['slug']).strip():
                     body['slug'] = ensure_unique_slug(conn, str(body['slug']), user['id'])
+                if 'external_pay_link' in body:
+                    body['external_pay_link'] = sanitize_https_url(body['external_pay_link'])
+                if 'website' in body:
+                    body['website'] = sanitize_https_url(body['website'])
+                if 'logo_data_url' in body:
+                    body['logo_data_url'] = sanitize_image_src(body['logo_data_url'], max_len=1_000_000)
 
                 if body.get('clear_mp_token') is True:
                     body['mp_access_token'] = ''
@@ -3716,10 +3879,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(404, {'error': 'Producto no encontrado'})
                     return
 
-                img_url = body.get('image_url') if 'image_url' in body else existing['image_url']
+                img_url = sanitize_image_src(body.get('image_url') or '') if 'image_url' in body else existing['image_url']
                 var_json = json.dumps(variants, ensure_ascii=False) if variants is not None else existing['variants_json']
                 if 'gallery' in body and isinstance(body['gallery'], list):
-                    clean_gal = [str(g).strip() for g in body['gallery'] if str(g).strip().startswith('data:image/') or str(g).strip().startswith('http')][:4]
+                    clean_gal = [g for g in (sanitize_image_src(x) for x in body['gallery']) if g][:4]
                     gal_json = json.dumps(clean_gal, ensure_ascii=False)
                 else:
                     gal_json = existing['gallery_json'] or '[]'
@@ -3766,6 +3929,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
         if not self.check_global_shield(path):
             return
+        if not self.verify_mutation_security(path, require_json_if_body=True):
+            return
 
         try:
             body = self.read_json_body()
@@ -3799,16 +3964,17 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             oid = path.split('/')[-1]
             conn = get_db()
             try:
-                user, _ = self.require_active_user(conn)
+                user, scope = self.require_active_user(conn)
                 if not user:
                     return
+                is_staff = (scope == 'staff' and user['role'] != 'admin')
                 existing = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (oid, user['id'])).fetchone()
                 if not existing:
                     self.send_json(404, {'error': 'Pedido no encontrado'})
                     return
 
                 tl_json = existing['timeline_json'] or '[]'
-                if 'payment_status' in body and body['payment_status'] == 'paid' and existing['payment_status'] != 'paid':
+                if not is_staff and 'payment_status' in body and body['payment_status'] == 'paid' and existing['payment_status'] != 'paid':
                     tl_json = append_timeline_event(tl_json, 'paid', 'Abono verificado y aprobado por la tienda', '')
                 if 'dispatch_status' in body and body['dispatch_status'] != existing['dispatch_status']:
                     st = body['dispatch_status']
@@ -3826,6 +3992,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'payment_status', 'dispatch_status', 'shipping_carrier', 'shipping_tracking',
                     'customer_address', 'customer_postal_code', 'customer_city', 'customer_province', 'branch_name', 'notes'
                 ]
+                if is_staff:
+                    allowed = [f for f in allowed if f != 'payment_status']
                 set_clauses = ['timeline_json = ?']
                 values = [tl_json]
                 for f in allowed:
@@ -3848,6 +4016,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         path = parsed.path
 
         if not self.check_global_shield(path):
+            return
+        if not self.verify_mutation_security(path, require_json_if_body=False):
             return
 
         if path.startswith('/api/products/'):
@@ -3881,14 +4051,35 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         self.send_json(404, {'error': 'Ruta no encontrada'})
 
 
+class BoundedThreadingTCPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+    request_queue_size = 64
+
+    def __init__(self, server_address, RequestHandlerClass, max_workers=64):
+        self._worker_sem = threading.BoundedSemaphore(max_workers)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request_thread(self, request, client_address):
+        acquired = self._worker_sem.acquire(timeout=5.0)
+        if not acquired:
+            try:
+                self.shutdown_request(request)
+            except Exception:
+                pass
+            return
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._worker_sem.release()
+
+
 def run():
     init_db()
     start_keepalive_daemon()
-    socketserver.ThreadingTCPServer.allow_reuse_address = True
-    socketserver.ThreadingTCPServer.daemon_threads = True
-    with socketserver.ThreadingTCPServer(("", PORT), SaaSHandler) as httpd:
+    with BoundedThreadingTCPServer(("", PORT), SaaSHandler, max_workers=64) as httpd:
         print("=" * 66)
-        print(f"[OK] VENTAFLOW POS SaaS v5.0 AUTOPILOT ACTIVO en http://localhost:{PORT}")
+        print(f"[OK] VENTAFLOW POS SaaS v9.0 FORTRESS ACTIVO en http://localhost:{PORT}")
         print("Motor DB:", "PostgreSQL (ThreadedPool)" if IS_POSTGRES else f"SQLite WAL ({DB_PATH})")
         print("=" * 66)
         httpd.serve_forever()

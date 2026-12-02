@@ -39,7 +39,7 @@
     .no-scrollbar::-webkit-scrollbar { display: none; }
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
   </style>
-<link rel="stylesheet" href="/styles.css?v=8">
+<link rel="stylesheet" href="/styles.css?v=9">
 </head>
 <body class="flex flex-col min-h-screen pb-24 sm:pb-12">
 
@@ -1323,16 +1323,24 @@
 
         saveBuyerRecentOrder(data.order);
         closeCheckoutDrawer();
+        const safeTrack = (String(data.tracking_url || '').startsWith('/') && !String(data.tracking_url || '').startsWith('//')) ? data.tracking_url : `/seguimiento.html?code=${encodeURIComponent(data.order.tracking_code)}`;
+        const isSafeHttps = u => {
+          const s = String(u || '').trim();
+          return /^https:\/\//i.test(s) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(s);
+        };
+        const safePay = isSafeHttps(data.payment_link) ? String(data.payment_link).trim() : '';
+        const safeExtPay = isSafeHttps(data.external_pay_link) ? String(data.external_pay_link).trim() : '';
+
         document.getElementById('suc-code').innerText = data.order.tracking_code;
-        document.getElementById('suc-track-btn').href = data.tracking_url;
+        document.getElementById('suc-track-btn').href = safeTrack;
 
         const mpBtn = document.getElementById('suc-mp-btn');
         const redirNotice = document.getElementById('suc-redirect-notice');
         const warnBox = document.getElementById('suc-mp-warning');
         redirNotice.classList.add('hidden');
 
-        if (data.payment_link) {
-          mpBtn.href = data.payment_link;
+        if (safePay) {
+          mpBtn.href = safePay;
           mpBtn.classList.remove('hidden');
         } else {
           mpBtn.classList.add('hidden');
@@ -1346,15 +1354,15 @@
         }
 
         const extBtn = document.getElementById('suc-ext-btn');
-        if (data.external_pay_link) {
-          extBtn.href = data.external_pay_link;
+        if (safeExtPay) {
+          extBtn.href = safeExtPay;
           extBtn.classList.remove('hidden');
         } else {
           extBtn.classList.add('hidden');
         }
 
         const bankBox = document.getElementById('suc-bank-box');
-        if (data.bank_alias && (selectedPayMethod !== 'mercadopago' || !data.payment_link)) {
+        if (data.bank_alias && (selectedPayMethod !== 'mercadopago' || !safePay)) {
           document.getElementById('suc-bank-alias').innerText = data.bank_alias;
           document.getElementById('suc-bank-holder').innerText = data.bank_holder ? `Titular / Entidad: ${data.bank_holder}` : '';
           bankBox.classList.remove('hidden');
@@ -1362,7 +1370,7 @@
           bankBox.classList.add('hidden');
         }
 
-        const fullTrackUrl = `${window.location.origin}${data.tracking_url}`;
+        const fullTrackUrl = `${window.location.origin}${safeTrack}`;
         const waMsg = `¡Hola ${store.name}! Realicé el Pedido ${data.order.folio_number} (${data.order.tracking_code}) por ${fmt(data.order.total)}. Mi seguimiento: ${fullTrackUrl}`;
         const cleanPhone = (data.store_phone || '').replace(/\D/g, '');
         document.getElementById('suc-wa-btn').href = cleanPhone
@@ -1374,10 +1382,10 @@
         initStore(); // refresh live stock silently
         document.getElementById('success-modal').classList.remove('hidden');
 
-        if (selectedPayMethod === 'mercadopago' && data.payment_link) {
+        if (selectedPayMethod === 'mercadopago' && safePay) {
           redirNotice.classList.remove('hidden');
           setTimeout(() => {
-            window.location.assign(data.payment_link);
+            window.location.assign(safePay);
           }, 1000);
         }
       } catch (err) {

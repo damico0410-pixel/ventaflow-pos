@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Allow: /tienda/
+Disallow: /control
+Disallow: /admin
+Disallow: /api/
+Disallow: /seguimiento

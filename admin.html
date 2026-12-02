@@ -23,7 +23,7 @@
       input, select, textarea { font-size: 14px; }
     }
   </style>
-<link rel="stylesheet" href="/styles.css?v=8">
+<link rel="stylesheet" href="/styles.css?v=9">
 </head>
 <body class="flex flex-col min-h-screen">
 
@@ -268,12 +268,12 @@
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="text-xs font-bold text-slate-700 block mb-1">Contraseña Inicial *</label>
-            <input type="text" id="cf-pw" required value="Tienda2026!" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono font-bold">
+            <label class="text-xs font-bold text-slate-700 block mb-1">Contraseña Inicial (mín. 6) *</label>
+            <input type="text" id="cf-pw" required minlength="6" placeholder="Mínimo 6 caracteres" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono font-bold">
           </div>
           <div>
             <label class="text-xs font-bold text-slate-700 block mb-1">PIN Recuperación *</label>
-            <input type="text" id="cf-pin" required value="2580" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono font-bold">
+            <input type="text" id="cf-pin" required minlength="4" placeholder="4+ dígitos" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono font-bold">
           </div>
         </div>
         <div class="grid grid-cols-2 gap-3">
@@ -616,6 +616,10 @@
     function openCreateFullModal() {
       document.getElementById('cf-store').value = '';
       document.getElementById('cf-email').value = '';
+      const randBytes = new Uint32Array(2);
+      crypto.getRandomValues(randBytes);
+      document.getElementById('cf-pw').value = 'VF-' + (100000 + (randBytes[0] % 900000));
+      document.getElementById('cf-pin').value = String(1000 + (randBytes[1] % 9000));
       document.getElementById('modal-create-full').classList.remove('hidden');
       lucide.createIcons();
     }
