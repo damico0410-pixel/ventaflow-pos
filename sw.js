@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ventaflow-pos-v11';
+const CACHE_NAME = 'ventaflow-pos-v12';
 const STATIC_PRECACHE = [
   '/',
   '/styles.css',
@@ -31,7 +31,6 @@ self.addEventListener('fetch', (event) => {
   } catch (_) {
     return;
   }
-  // Never intercept cross-origin CDNs (Tailwind, Google Fonts, Lucide, etc.) or API routes
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
@@ -53,5 +52,17 @@ self.addEventListener('fetch', (event) => {
           headers: { 'Content-Type': 'text/plain; charset=utf-8' }
         });
       })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if ('focus' in client) return client.focus();
+      }
+      if (self.clients.openWindow) return self.clients.openWindow('/seguimiento.html');
+    })
   );
 });

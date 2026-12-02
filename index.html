@@ -626,6 +626,32 @@
           <p><strong>4. Código de Seguimiento:</strong> Toca <strong>⚡ Ráfaga de Guías</strong> o <strong>📷 Escanear Guía</strong> para leer con la cámara el código de barras del ticket de Correo Argentino y avisar por WhatsApp en 1 toque.</p>
         </div>
 
+        <!-- Estación Automática del Empacador y Despachador -->
+        <div class="bg-slate-950 text-white rounded-3xl p-4 shadow-lg space-y-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 block">Circuito 100% Automatizado</span>
+              <p class="font-extrabold text-sm">Cola del Empacador: <span id="packer-queue-count" class="text-amber-300">0 pendientes</span></p>
+            </div>
+            <button type="button" onclick="syncCarrierOrdersNow()" id="btn-sync-ca" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1.5">
+              <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+              <span>Radar Correo Arg.</span>
+            </button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button type="button" onclick="openNextPendingPackOrder()" class="py-2.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black rounded-2xl shadow flex items-center justify-center gap-1.5 text-xs">
+              <span>▶ Armar Siguiente Pedido (con Foto)</span>
+            </button>
+            <button type="button" onclick="openScanDispatchModal()" class="py-2.5 px-3 bg-sky-500 hover:bg-sky-400 text-slate-950 font-black rounded-2xl shadow flex items-center justify-center gap-1.5 text-xs">
+              <span>⚡ Pistola QR Pedido + Guía Correo</span>
+            </button>
+          </div>
+          <div id="auto-merge-banner" class="hidden p-2.5 rounded-2xl bg-amber-400/20 border border-amber-300/40 text-amber-100 text-[11px] flex items-center justify-between gap-2">
+            <span id="auto-merge-text" class="truncate">Misma clienta con varios pedidos abiertos detectada</span>
+            <button type="button" onclick="openMergeOrdersModal()" class="px-2.5 py-1 bg-amber-400 text-slate-950 font-extrabold rounded-xl shrink-0">Unificar</button>
+          </div>
+        </div>
+
         <!-- Herramientas Ágiles de Despacho Masivo (2x2 + Unificar) -->
         <div class="grid grid-cols-2 gap-2">
           <button type="button" onclick="openPickingListModal()" class="py-2.5 px-3 bg-white hover:bg-purple-50 text-purple-950 font-extrabold rounded-2xl border border-purple-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
@@ -659,8 +685,10 @@
           <button onclick="setDispatchFilter('all')" id="df-all" class="px-2.5 py-1.5 rounded-xl font-bold bg-purple-600 text-white shrink-0">Activos</button>
           <button onclick="setDispatchFilter('pending_pay')" id="df-pending_pay" class="px-2.5 py-1.5 rounded-xl font-bold bg-amber-100 text-amber-800 shrink-0">⏳ Pend. Abono</button>
           <button onclick="setDispatchFilter('to_prepare')" id="df-to_prepare" class="px-2.5 py-1.5 rounded-xl font-bold bg-purple-100 text-purple-800 shrink-0">📦 Por Preparar</button>
+          <button onclick="setDispatchFilter('preparing')" id="df-preparing" class="px-2.5 py-1.5 rounded-xl font-bold bg-violet-100 text-violet-800 shrink-0">🧑‍🔧 Armando</button>
           <button onclick="setDispatchFilter('packed')" id="df-packed" class="px-2.5 py-1.5 rounded-xl font-bold bg-sky-100 text-sky-800 shrink-0">🎁 Empacado</button>
-          <button onclick="setDispatchFilter('dispatched')" id="df-dispatched" class="px-2.5 py-1.5 rounded-xl font-bold bg-emerald-100 text-emerald-800 shrink-0">🚚 Despachado</button>
+          <button onclick="setDispatchFilter('dispatched')" id="df-dispatched" class="px-2.5 py-1.5 rounded-xl font-bold bg-emerald-100 text-emerald-800 shrink-0">🚚 En Camino</button>
+          <button onclick="setDispatchFilter('at_branch')" id="df-at_branch" class="px-2.5 py-1.5 rounded-xl font-bold bg-amber-100 text-amber-900 shrink-0">📍 En Sucursal</button>
           <button onclick="setDispatchFilter('cancelled')" id="df-cancelled" class="px-2.5 py-1.5 rounded-xl font-bold bg-slate-100 text-slate-600 shrink-0">❌ Anulados</button>
         </div>
 
@@ -1081,6 +1109,36 @@
                 <input type="number" id="setting-transfer-disc" value="0" min="0" max="60" step="any" placeholder="Ej: 10" class="w-full min-w-0 px-2.5 py-2 bg-emerald-50/60 border border-emerald-200 rounded-xl font-bold text-emerald-900">
               </div>
             </div>
+
+            <!-- Promo Automática en Tienda Online + API Oficial Correo Argentino MiCorreo -->
+            <div class="p-3 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2">
+              <label class="font-extrabold text-violet-950 block text-[11px]">🔥 Promoción Automática en Carrito Web (se descuenta sola en Mercado Pago)</label>
+              <div class="grid grid-cols-3 gap-2">
+                <select id="setting-auto-promo-type" class="col-span-2 px-2.5 py-2 bg-white border border-violet-200 rounded-xl font-bold text-[11px] text-slate-800">
+                  <option value="none">Sin promo general activa</option>
+                  <option value="2x1">🎁 2x1 Automático (bonifica el de menor valor)</option>
+                  <option value="3x2">🎉 3x2 Automático (llevando 3 paga 2)</option>
+                  <option value="pct">🏷️ % Descuento general en toda la tienda</option>
+                </select>
+                <input type="number" id="setting-auto-promo-pct" value="0" min="0" max="90" step="any" placeholder="% OFF" class="px-2.5 py-2 bg-white border border-violet-200 rounded-xl font-bold text-center text-[11px]" title="Porcentaje cuando eliges % Descuento general">
+              </div>
+            </div>
+
+            <details class="vf-section bg-sky-50/70 rounded-2xl border border-sky-200 overflow-hidden">
+              <summary class="px-3 py-2.5 flex items-center justify-between text-[11px] font-bold text-sky-950">
+                <span>📮 Conexión Automática API MiCorreo (Correo Argentino — "En Sucursal" / "Entregado" solo)</span>
+                <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-sky-600 vf-chevron"></i>
+              </summary>
+              <div class="p-3 pt-1 border-t border-sky-200/70 space-y-2">
+                <p class="text-[10px] text-slate-600">Opcional: si tienes credenciales API de MiCorreo / Paq.ar, el servidor consulta tus guías cada 18 min y avisa solo al cliente apenas llegue a la sucursal.</p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input type="text" id="setting-ca-user" placeholder="Usuario API MiCorreo" class="px-2.5 py-1.5 bg-white border border-sky-200 rounded-xl text-[11px]">
+                  <input type="password" id="setting-ca-pass" placeholder="Clave API (vacío = conservar)" class="px-2.5 py-1.5 bg-white border border-sky-200 rounded-xl text-[11px] font-mono">
+                  <input type="text" id="setting-ca-agreement" placeholder="N° Cliente / Acuerdo opc." class="px-2.5 py-1.5 bg-white border border-sky-200 rounded-xl text-[11px]">
+                </div>
+                <p id="setting-ca-mask" class="text-[10px] font-bold text-emerald-700"></p>
+              </div>
+            </details>
 
             <div>
               <label class="font-bold text-slate-700 block mb-1">Link de Pago Alternativo Opcional (PayPal / Stripe / Otro)</label>
@@ -2060,23 +2118,86 @@
     </div>
   </div>
 
-  <!-- MODAL: VERIFICADOR DE CAJA ANTI-ERROR CON ESCÁNER -->
+  <!-- MODAL: ESTACIÓN AUTOMÁTICA DE EMPAQUE CON ESCÁNER Y FOTO DE CONTROL -->
   <div id="modal-pack-verify" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden no-print">
-    <div class="bg-white w-full max-w-sm rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-purple-100">
+    <div class="bg-white w-full max-w-md rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-purple-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-purple-100 pb-2.5">
         <div>
-          <h3 class="font-bold text-sm text-slate-900 font-serif">✅ Verificador de Empaque</h3>
-          <p id="pv-order-subtitle" class="text-[10px] text-slate-500">Escanea o tilda cada unidad antes de cerrar el paquete</p>
+          <h3 class="font-extrabold text-sm text-slate-900">Estación de Armado y Control</h3>
+          <p id="pv-order-subtitle" class="text-[10px] text-slate-500">Al controlar el 1° producto el cliente ya ve "Armando tu pedido"</p>
         </div>
         <button onclick="closePackVerifyModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
+
+      <div class="space-y-1">
+        <div class="flex items-center justify-between text-[11px] font-bold">
+          <span id="pv-progress-text" class="text-slate-700">0 de 0 unidades verificadas</span>
+          <span class="text-emerald-700">Sincronizado en vivo</span>
+        </div>
+        <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+          <div id="pv-progress-bar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width:0%"></div>
+        </div>
+      </div>
+
       <button type="button" onclick="scanBarcodeForPackVerify()" class="w-full py-2.5 bg-slate-900 text-white font-extrabold rounded-2xl flex items-center justify-center gap-2">
-        <span>📷 Escanear Artículo a Empacar</span>
+        <span>📷 Escanear Código de Artículo</span>
       </button>
-      <div id="pv-items-list" class="space-y-2 max-h-60 overflow-y-auto"></div>
-      <button type="button" id="btn-pv-finish" onclick="finishPackVerification()" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-2xl shadow">
-        🎁 Marcar Caja Empacada y Lista
+
+      <div id="pv-items-list" class="space-y-2 max-h-52 overflow-y-auto"></div>
+
+      <!-- Paso Automático al llegar al 100%: Foto del Paquete Cerrado -->
+      <div id="pv-photo-step" class="hidden p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-300 space-y-2.5">
+        <p class="font-extrabold text-emerald-950 text-xs">📸 ¡Productos completos! Saca foto del paquete armado para terminar automáticamente:</p>
+        <p class="text-[11px] text-emerald-800">Al tomar la foto, el pedido pasa solo a <strong>Empacado</strong> y el comprador ve la imagen real de su paquete.</p>
+        <img id="pv-photo-preview" src="" alt="Foto empaque" class="hidden w-full h-36 object-cover rounded-xl border border-emerald-300 bg-white">
+        <button type="button" onclick="document.getElementById('pv-photo-input').click()" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-2xl shadow flex items-center justify-center gap-2 text-xs">
+          <span>📸 Sacar / Adjuntar Foto y Cerrar Empaque</span>
+        </button>
+        <input type="file" id="pv-photo-input" accept="image/*" capture="environment" class="hidden" onchange="handlePackPhotoCaptured(event)">
+      </div>
+
+      <button type="button" id="btn-pv-finish" onclick="finishPackVerification('')" class="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-2xl">
+        Terminar Empaque sin Foto
       </button>
+    </div>
+  </div>
+
+  <!-- MODAL: PISTOLA DE DESPACHO RÁPIDO (PEDIDO + GUÍA = EN CAMINO SOLO) -->
+  <div id="modal-scan-dispatch" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden no-print" onclick="if(event.target===this) closeScanDispatchModal()">
+    <div class="bg-white w-full max-w-md rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-sky-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+        <div>
+          <h3 class="font-extrabold text-sm text-slate-900">⚡ Pistola Rápida: Pedido + Guía Correo</h3>
+          <p class="text-[10px] text-slate-500">Escanea la pegatina 58mm y luego la oblea de Correo Argentino: pasa solo a En Camino</p>
+        </div>
+        <button type="button" onclick="closeScanDispatchModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <form onsubmit="submitScanDispatch(event)" class="space-y-3">
+        <div>
+          <label class="font-bold text-slate-700 block mb-1">1. Código del Pedido (PED-... o #Folio)</label>
+          <div class="flex gap-1.5">
+            <input type="text" id="sd-order-code" required placeholder="Ej: PED-A1B2C3 o #001005" class="flex-1 px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono font-bold uppercase">
+            <button type="button" onclick="openBarcodeScannerModal('scan-dispatch-order')" class="px-3 py-2.5 bg-slate-900 text-white font-bold rounded-xl shrink-0">📷</button>
+          </div>
+        </div>
+        <div>
+          <label class="font-bold text-slate-700 block mb-1">2. Código de Seguimiento Correo Argentino / Transporte</label>
+          <div class="flex gap-1.5">
+            <input type="text" id="sd-guide-code" required placeholder="Escanea código de barras del correo..." class="flex-1 px-3 py-2.5 bg-sky-50 border border-sky-300 rounded-xl font-mono font-bold uppercase">
+            <button type="button" onclick="openBarcodeScannerModal('scan-dispatch-guide')" class="px-3 py-2.5 bg-sky-600 text-white font-bold rounded-xl shrink-0">📷</button>
+          </div>
+        </div>
+        <select id="sd-carrier" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold">
+          <option value="Correo Argentino">Correo Argentino</option>
+          <option value="Andreani">Andreani</option>
+          <option value="OCA">OCA</option>
+          <option value="Moto Mensajería">Moto Mensajería</option>
+        </select>
+        <button type="submit" class="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-2xl shadow">
+          Vincular Guía y Despachar Ahora →
+        </button>
+      </form>
+      <p id="sd-last-result" class="hidden text-[11px] font-bold text-emerald-700 text-center"></p>
     </div>
   </div>
 
@@ -2989,6 +3110,18 @@
         saveRapidTrackingRow(oid, false);
         return;
       }
+      if (state.scannerTarget === 'scan-dispatch-order') {
+        document.getElementById('sd-order-code').value = String(code).trim().toUpperCase();
+        closeBarcodeScannerModal();
+        setTimeout(() => document.getElementById('sd-guide-code')?.focus(), 120);
+        return;
+      }
+      if (state.scannerTarget === 'scan-dispatch-guide') {
+        document.getElementById('sd-guide-code').value = String(code).trim().toUpperCase();
+        closeBarcodeScannerModal();
+        submitScanDispatch();
+        return;
+      }
       if (state.scannerTarget === 'pack-verify') {
         handlePackVerifyBarcode(code);
         return;
@@ -3017,6 +3150,18 @@
         if (inp) inp.value = code.toUpperCase();
         closeBarcodeScannerModal();
         saveRapidTrackingRow(oid, false);
+        return;
+      }
+      if (state.scannerTarget === 'scan-dispatch-order') {
+        document.getElementById('sd-order-code').value = String(code).trim().toUpperCase();
+        closeBarcodeScannerModal();
+        setTimeout(() => document.getElementById('sd-guide-code')?.focus(), 120);
+        return;
+      }
+      if (state.scannerTarget === 'scan-dispatch-guide') {
+        document.getElementById('sd-guide-code').value = String(code).trim().toUpperCase();
+        closeBarcodeScannerModal();
+        submitScanDispatch();
         return;
       }
       if (state.scannerTarget === 'pack-verify') {
@@ -4125,7 +4270,7 @@
 
     function setDispatchFilter(f) {
       state.dispatchFilter = f;
-      ['all', 'pending_pay', 'to_prepare', 'packed', 'dispatched', 'cancelled'].forEach(k => {
+      ['all', 'pending_pay', 'to_prepare', 'preparing', 'packed', 'dispatched', 'at_branch', 'cancelled'].forEach(k => {
         const el = document.getElementById(`df-${k}`);
         if (el) el.className = k === f ? 'px-2.5 py-1.5 rounded-xl font-bold bg-purple-600 text-white shrink-0' : 'px-2.5 py-1.5 rounded-xl font-bold bg-purple-100 text-purple-800 shrink-0';
       });
@@ -4135,6 +4280,22 @@
     function renderDispatchesList() {
       const container = document.getElementById('dispatches-list');
       const q = (document.getElementById('dispatch-search')?.value || '').toLowerCase().trim();
+
+      // Actualizar contador de Cola del Empacador + detector automático de misma clienta
+      const queueOrders = state.orders.filter(o => o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing');
+      const qCntEl = document.getElementById('packer-queue-count');
+      if (qCntEl) qCntEl.innerText = `${queueOrders.length} ${queueOrders.length === 1 ? 'pendiente' : 'pendientes'}`;
+      const mergeBanner = document.getElementById('auto-merge-banner');
+      if (mergeBanner) {
+        const byBuyer = new Map();
+        queueOrders.forEach(o => {
+          const key = (String(o.customer_phone || '').replace(/\D/g, '').slice(-8)) || String(o.customer_name || '').trim().toLowerCase();
+          if (key && key !== 'cliente') byBuyer.set(key, (byBuyer.get(key) || 0) + 1);
+        });
+        const dupCnt = [...byBuyer.values()].filter(n => n >= 2).length;
+        mergeBanner.classList.toggle('hidden', dupCnt === 0);
+      }
+
       const filtered = state.orders.filter(o => {
         if (q) {
           const hay = [o.folio_number, o.tracking_code, o.customer_name, o.shipping_tracking, o.customer_postal_code, o.customer_city]
@@ -4145,8 +4306,10 @@
         if (o.dispatch_status === 'cancelled') return false;
         if (state.dispatchFilter === 'pending_pay') return o.payment_status !== 'paid';
         if (state.dispatchFilter === 'to_prepare') return o.dispatch_status === 'to_prepare';
+        if (state.dispatchFilter === 'preparing') return o.dispatch_status === 'preparing';
         if (state.dispatchFilter === 'packed') return o.dispatch_status === 'packed';
         if (state.dispatchFilter === 'dispatched') return o.dispatch_status === 'dispatched' || o.dispatch_status === 'delivered';
+        if (state.dispatchFilter === 'at_branch') return o.dispatch_status === 'at_branch';
         return true;
       });
 
@@ -4157,8 +4320,10 @@
 
       const dispatchLabels = {
         to_prepare: '📦 Por Preparar',
+        preparing: '🧑‍🔧 Armando Ahora',
         packed: '🎁 Empacado',
-        dispatched: '🚚 Despachado',
+        dispatched: '🚚 En Camino',
+        at_branch: '📍 En Sucursal (Retirar)',
         delivered: '✅ Entregado'
       };
 
@@ -4218,8 +4383,11 @@
                   <button onclick="markOrderPaid('${safeId}')" class="px-2.5 py-1 bg-emerald-100 text-emerald-800 font-bold rounded-xl text-[10px]">✅ Abonado</button>
                 ` : ''}
                 <button onclick="copyOrderForCorreo('${safeId}')" class="px-2.5 py-1 bg-sky-50 text-sky-900 border border-sky-200 font-bold rounded-xl text-[10px]" title="Copiar destinatario y CP para pegar en Correo Argentino">📋 Copiar p/ Correo</button>
-                ${o.dispatch_status === 'to_prepare' ? `<button onclick="openPackVerifyModal('${safeId}')" class="px-2.5 py-1 bg-purple-100 text-purple-900 font-bold rounded-xl text-[10px]">✅ Verificar Caja</button>` : ''}
+                ${(o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing') ? `<button onclick="openPackVerifyModal('${safeId}')" class="px-2.5 py-1 bg-emerald-100 text-emerald-950 font-extrabold rounded-xl text-[10px]">📸 Armar / Foto</button>` : ''}
+                ${o.packing_photo_url ? `<span class="px-2 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold rounded-xl text-[10px]">📸 Con foto</span>` : ''}
                 <button onclick="editOrderTracking('${safeId}')" class="px-2.5 py-1 bg-slate-100 text-slate-800 font-bold rounded-xl text-[10px]">📷 ${o.shipping_tracking ? 'Guía: ' + esc(o.shipping_tracking) : 'Cargar/Escanear Guía'}</button>
+                ${o.shipping_tracking && o.dispatch_status !== 'at_branch' && o.dispatch_status !== 'delivered' ? `<button onclick="markAtBranchAndNotify('${safeId}')" class="px-2.5 py-1 bg-amber-100 hover:bg-amber-200 text-amber-950 font-extrabold rounded-xl text-[10px]">📍 Llegó a Sucursal</button>` : ''}
+                ${o.dispatch_status === 'at_branch' ? `<button onclick="sendDispatchWhatsApp('${safeId}', 'at_branch')" class="px-2.5 py-1 bg-amber-500 text-slate-950 font-extrabold rounded-xl text-[10px]">🔔 Recordar Retiro WA</button>` : ''}
                 ${o.shipping_tracking ? `<button onclick="sendDispatchWhatsApp('${safeId}', 'shipped')" class="px-2.5 py-1 bg-green-100 text-green-800 font-bold rounded-xl text-[10px]">📲 Avisar Envío</button>` : ''}
                 <button onclick="cancelAndRestockOrder('${safeId}')" class="px-2 py-1 text-rose-600 hover:bg-rose-50 font-bold rounded-xl text-[10px]" title="Anular pedido y devolver todo el stock automáticamente">↩️ Anular</button>
               </div>
@@ -4229,9 +4397,20 @@
       }).join('');
     }
 
-    // Verificador de Caja Anti-Error
+    // Estación Automática de Armado con Avance en Vivo y Foto de Cierre
     let packVerifyOrder = null;
     let packVerifyState = [];
+
+    function openNextPendingPackOrder() {
+      const fifo = [...state.orders].reverse().find(o =>
+        o.dispatch_status === 'preparing' || o.dispatch_status === 'to_prepare'
+      );
+      if (!fifo) {
+        showQuickToast('¡Excelente! No quedan pedidos pendientes por armar', '🎉');
+        return;
+      }
+      openPackVerifyModal(fifo.id);
+    }
 
     function openPackVerifyModal(orderId) {
       const o = state.orders.find(x => x.id === orderId);
@@ -4244,6 +4423,10 @@
         qtyChecked: 0
       }));
       document.getElementById('pv-order-subtitle').innerText = `${o.folio_number} • ${o.customer_name}`;
+      const prevImg = document.getElementById('pv-photo-preview');
+      if (prevImg) { prevImg.src = ''; prevImg.classList.add('hidden'); }
+      const phInp = document.getElementById('pv-photo-input');
+      if (phInp) phInp.value = '';
       renderPackVerifyList();
       document.getElementById('modal-pack-verify').classList.remove('hidden');
       lucide.createIcons();
@@ -4253,7 +4436,35 @@
       document.getElementById('modal-pack-verify').classList.add('hidden');
     }
 
+    function syncPackProgressLive() {
+      if (!packVerifyOrder) return;
+      const totalU = packVerifyState.reduce((s, x) => s + x.qtyRequired, 0);
+      const checkedU = packVerifyState.reduce((s, x) => s + x.qtyChecked, 0);
+      api(`/api/orders/${packVerifyOrder.id}/pack-progress`, {
+        method: 'POST',
+        body: JSON.stringify({ checked: checkedU, total: totalU })
+      }).then(res => {
+        if (res && res.order) {
+          const idx = state.orders.findIndex(x => x.id === packVerifyOrder.id);
+          if (idx >= 0) state.orders[idx] = res.order;
+          packVerifyOrder = res.order;
+          renderDispatchesList();
+        }
+      }).catch(() => {});
+    }
+
     function renderPackVerifyList() {
+      const totalU = packVerifyState.reduce((s, x) => s + x.qtyRequired, 0);
+      const checkedU = packVerifyState.reduce((s, x) => s + x.qtyChecked, 0);
+      const pct = totalU > 0 ? Math.min(100, Math.round((checkedU / totalU) * 100)) : 0;
+      const pTxt = document.getElementById('pv-progress-text');
+      const pBar = document.getElementById('pv-progress-bar');
+      if (pTxt) pTxt.innerText = `${checkedU} de ${totalU} unidades verificadas (${pct}%)`;
+      if (pBar) pBar.style.width = `${pct}%`;
+
+      const allDone = totalU > 0 && checkedU >= totalU;
+      document.getElementById('pv-photo-step')?.classList.toggle('hidden', !allDone);
+
       const box = document.getElementById('pv-items-list');
       box.innerHTML = packVerifyState.map((it, idx) => {
         const done = it.qtyChecked >= it.qtyRequired;
@@ -4280,6 +4491,7 @@
         packVerifyState[idx].qtyChecked = 0;
       }
       renderPackVerifyList();
+      syncPackProgressLive();
     }
 
     function handlePackVerifyBarcode(code) {
@@ -4301,18 +4513,125 @@
       }
       packVerifyState[targetIdx].qtyChecked += 1;
       renderPackVerifyList();
+      syncPackProgressLive();
       showQuickToast(`Verificado: ${matchedProd.name}`, '✅');
       if (packVerifyState.every(it => it.qtyChecked >= it.qtyRequired)) {
         closeBarcodeScannerModal();
-        finishPackVerification();
       }
     }
 
-    async function finishPackVerification() {
+    function handlePackPhotoCaptured(e) {
+      const file = e.target.files?.[0];
+      if (!file || !packVerifyOrder) return;
+      const reader = new FileReader();
+      reader.onload = ev => {
+        const img = new Image();
+        img.onload = async () => {
+          const maxDim = 1100;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const photoData = canvasToWebpOrJpeg(canvas, 0.85);
+          const prevEl = document.getElementById('pv-photo-preview');
+          if (prevEl) { prevEl.src = photoData; prevEl.classList.remove('hidden'); }
+          await finishPackVerification(photoData);
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function finishPackVerification(photoDataUrl = '') {
       if (!packVerifyOrder) return;
-      await updateOrderStatus(packVerifyOrder.id, { dispatch_status: 'packed' });
-      closePackVerifyModal();
-      showQuickToast(`Pedido ${packVerifyOrder.folio_number} controlado y empacado`, '🎁');
+      const totalU = Math.max(1, packVerifyState.reduce((s, x) => s + x.qtyRequired, 0));
+      try {
+        const res = await api(`/api/orders/${packVerifyOrder.id}/complete-packing`, {
+          method: 'POST',
+          body: JSON.stringify({ packing_photo_url: photoDataUrl || '', total: totalU })
+        });
+        if (res && res.order) {
+          const idx = state.orders.findIndex(x => x.id === packVerifyOrder.id);
+          if (idx >= 0) state.orders[idx] = res.order;
+        }
+        const doneFolio = packVerifyOrder.folio_number;
+        updatePendingDispatchBadge();
+        renderDispatchesList();
+        closePackVerifyModal();
+        playChimeSound();
+        showQuickToast(`¡Pedido ${doneFolio} empacado automáticamente y visible para el cliente!`, '📦');
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    function openScanDispatchModal() {
+      document.getElementById('sd-order-code').value = '';
+      document.getElementById('sd-guide-code').value = '';
+      document.getElementById('sd-last-result').classList.add('hidden');
+      document.getElementById('modal-scan-dispatch').classList.remove('hidden');
+      lucide.createIcons();
+      setTimeout(() => document.getElementById('sd-order-code')?.focus(), 100);
+    }
+
+    function closeScanDispatchModal() {
+      document.getElementById('modal-scan-dispatch').classList.add('hidden');
+    }
+
+    async function submitScanDispatch(e) {
+      if (e) e.preventDefault();
+      const order_code = (document.getElementById('sd-order-code')?.value || '').trim();
+      const shipping_tracking = (document.getElementById('sd-guide-code')?.value || '').trim().toUpperCase();
+      const shipping_carrier = document.getElementById('sd-carrier')?.value || 'Correo Argentino';
+      if (!order_code || !shipping_tracking) return;
+      try {
+        const res = await api('/api/orders/scan-dispatch', {
+          method: 'POST',
+          body: JSON.stringify({ order_code, shipping_tracking, shipping_carrier })
+        });
+        if (res && res.order) {
+          const idx = state.orders.findIndex(x => x.id === res.order.id);
+          if (idx >= 0) state.orders[idx] = res.order;
+          else state.orders.unshift(res.order);
+        }
+        playChimeSound();
+        updatePendingDispatchBadge();
+        renderDispatchesList();
+        const msgEl = document.getElementById('sd-last-result');
+        if (msgEl && res.order) {
+          msgEl.innerText = `✅ ${res.order.folio_number} (${res.order.customer_name}) pasó solo a EN CAMINO`;
+          msgEl.classList.remove('hidden');
+        }
+        document.getElementById('sd-order-code').value = '';
+        document.getElementById('sd-guide-code').value = '';
+        document.getElementById('sd-order-code')?.focus();
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    async function syncCarrierOrdersNow() {
+      try {
+        showQuickToast('Consultando estados en Correo Argentino...', '📡');
+        const res = await api('/api/orders/sync-carrier', { method: 'POST', body: JSON.stringify({}) });
+        if (Array.isArray(res.orders)) state.orders = res.orders;
+        updatePendingDispatchBadge();
+        renderDispatchesList();
+        showQuickToast(res.updated_shipments > 0 ? `¡${res.updated_shipments} envíos actualizados automáticamente!` : 'Guías al día', '✅');
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
+    async function markAtBranchAndNotify(orderId) {
+      await updateOrderStatus(orderId, { dispatch_status: 'at_branch' });
+      sendDispatchWhatsApp(orderId, 'at_branch');
     }
 
     function copyOrderForCorreo(orderId) {
@@ -4610,6 +4929,11 @@
         if (o.mp_payment_link) msg += `\n💳 Link Mercado Pago: ${o.mp_payment_link}`;
         if (state.profile.bank_alias) msg += `\n🏦 Alias / Cuenta: *${state.profile.bank_alias}* ${state.profile.bank_holder ? `(${state.profile.bank_holder})` : ''}`;
         msg += `\n🚚 Seguimiento en vivo: ${trackUrl}`;
+      } else if (kind === 'at_branch') {
+        msg = `¡Hola *${o.customer_name}*! 📍🎉 *¡Tu paquete ${o.folio_number} YA LLEGÓ A LA SUCURSAL DE CORREO ARGENTINO!*\n`;
+        if (o.branch_name) msg += `• Sucursal: *${o.branch_name}*\n`;
+        if (o.shipping_tracking) msg += `• Nº de Guía: *${o.shipping_tracking}*\n`;
+        msg += `\n⚠️ *Importante:* Acércate con tu *DNI físico* y el código de seguimiento dentro de los próximos *5 días hábiles* para retirarlo.\n🔎 Ver detalle y guía: ${trackUrl}`;
       } else {
         msg = `¡Hola *${o.customer_name}*! 🚚✨ Tu pedido *${o.folio_number}* ya fue despachado.\n`;
         if (o.shipping_carrier) msg += `• Transporte: *${o.shipping_carrier}*\n`;
@@ -4861,17 +5185,19 @@
         reader.onload = ev => {
           const img = new Image();
           img.onload = () => {
-            const maxDim = 600;
+            const maxDim = 1280;
             const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
             const canvas = document.createElement('canvas');
             canvas.width = Math.max(1, Math.round(img.width * scale));
             canvas.height = Math.max(1, Math.round(img.height * scale));
             const ctx = canvas.getContext('2d');
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
             ctx.fillStyle = '#FFFFFF';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
             if (prodGalleryDraft.length < 3) {
-              prodGalleryDraft.push(canvasToWebpOrJpeg(canvas, 0.80));
+              prodGalleryDraft.push(canvasToWebpOrJpeg(canvas, 0.88));
               renderGalleryDraft();
             }
           };
@@ -4958,16 +5284,18 @@
       reader.onload = ev => {
         const img = new Image();
         img.onload = () => {
-          const maxDim = 640;
+          const maxDim = 1400;
           const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
           const canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(img.width * scale));
           canvas.height = Math.max(1, Math.round(img.height * scale));
           const ctx = canvas.getContext('2d');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          prodImageDataUrl = canvasToWebpOrJpeg(canvas, 0.82);
+          prodImageDataUrl = canvasToWebpOrJpeg(canvas, 0.90);
           syncProductImagePreview();
         };
         img.src = ev.target.result;
@@ -5572,6 +5900,12 @@
       if (document.getElementById('setting-bank-alias')) document.getElementById('setting-bank-alias').value = state.profile.bank_alias || '';
       if (document.getElementById('setting-bank-holder')) document.getElementById('setting-bank-holder').value = state.profile.bank_holder || '';
       if (document.getElementById('setting-transfer-disc')) document.getElementById('setting-transfer-disc').value = state.profile.transfer_discount_pct || 0;
+      if (document.getElementById('setting-auto-promo-type')) document.getElementById('setting-auto-promo-type').value = state.profile.auto_promo_type || 'none';
+      if (document.getElementById('setting-auto-promo-pct')) document.getElementById('setting-auto-promo-pct').value = state.profile.auto_promo_pct || 0;
+      if (document.getElementById('setting-ca-user')) document.getElementById('setting-ca-user').value = state.profile.ca_api_user || '';
+      if (document.getElementById('setting-ca-agreement')) document.getElementById('setting-ca-agreement').value = state.profile.ca_agreement || '';
+      const caMaskEl = document.getElementById('setting-ca-mask');
+      if (caMaskEl) caMaskEl.innerText = state.profile.ca_connected ? `✅ MiCorreo API conectada (${state.profile.ca_pass_masked || 'cifrada'})` : '';
       if (document.getElementById('setting-ext-pay-link')) document.getElementById('setting-ext-pay-link').value = state.profile.external_pay_link || '';
       if (document.getElementById('setting-ship-local')) document.getElementById('setting-ship-local').value = state.profile.shipping_local_rate || 0;
       if (document.getElementById('setting-ship-regional')) document.getElementById('setting-ship-regional').value = state.profile.shipping_regional_rate || 0;
@@ -5767,6 +6101,11 @@
             bank_alias: document.getElementById('setting-bank-alias')?.value.trim() || '',
             bank_holder: document.getElementById('setting-bank-holder')?.value.trim() || '',
             transfer_discount_pct: parseFloat(document.getElementById('setting-transfer-disc')?.value) || 0,
+            auto_promo_type: document.getElementById('setting-auto-promo-type')?.value || 'none',
+            auto_promo_pct: parseFloat(document.getElementById('setting-auto-promo-pct')?.value) || 0,
+            ca_api_user: document.getElementById('setting-ca-user')?.value.trim() || '',
+            ca_api_pass: document.getElementById('setting-ca-pass')?.value.trim() || '',
+            ca_agreement: document.getElementById('setting-ca-agreement')?.value.trim() || '',
             external_pay_link: document.getElementById('setting-ext-pay-link')?.value.trim() || '',
             shipping_local_rate: parseFloat(document.getElementById('setting-ship-local')?.value) || 0,
             shipping_regional_rate: parseFloat(document.getElementById('setting-ship-regional')?.value) || 0,

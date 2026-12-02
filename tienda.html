@@ -218,16 +218,22 @@
   <!-- ================= PRODUCT QUICK-VIEW DETAIL MODAL ================= -->
   <div id="product-detail-modal" class="hidden fixed inset-0 bg-slate-900/70 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) closeProductDetailModal()">
     <div class="bg-white w-full sm:max-w-2xl rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col sm:flex-row">
-      <!-- Image Half -->
-      <div class="sm:w-1/2 bg-slate-100 relative flex flex-col items-center justify-center min-h-[240px] sm:min-h-[360px]">
-        <img id="pdm-img" src="" alt="Producto" class="w-full h-64 sm:h-80 object-cover hidden">
-        <div id="pdm-placeholder" class="flex flex-col items-center justify-center gap-2 py-14 text-slate-300">
-          <i data-lucide="package" class="w-12 h-12"></i>
-          <span class="text-[11px] font-bold uppercase tracking-widest text-slate-400">Imagen no disponible</span>
+      <!-- Image Half (Uncropped Studio HD + Interactive Magnifier + Fullscreen Lightbox) -->
+      <div class="sm:w-1/2 bg-white relative flex flex-col items-center justify-between min-h-[260px] sm:min-h-[380px] border-b sm:border-b-0 sm:border-r border-slate-100">
+        <div class="w-full flex-1 overflow-hidden flex items-center justify-center p-3 cursor-zoom-in relative" onmousemove="onPdmZoomMove(event)" onmouseleave="resetPdmZoom()" onclick="openPhotoLightbox()">
+          <img id="pdm-img" src="" alt="Producto" class="max-w-full max-h-72 sm:max-h-80 object-contain transition-transform duration-150 hidden">
+          <div id="pdm-placeholder" class="flex flex-col items-center justify-center gap-2 py-14 text-slate-300">
+            <i data-lucide="package" class="w-12 h-12"></i>
+            <span class="text-[11px] font-bold uppercase tracking-widest text-slate-400">Imagen no disponible</span>
+          </div>
+          <button type="button" id="pdm-zoom-btn" onclick="event.stopPropagation(); openPhotoLightbox()" class="hidden absolute bottom-2.5 right-2.5 px-3 py-1.5 rounded-full bg-slate-950/85 hover:bg-slate-950 text-white text-[11px] font-bold shadow flex items-center gap-1.5">
+            <i data-lucide="zoom-in" class="w-3.5 h-3.5"></i>
+            <span>Ampliar HD</span>
+          </button>
         </div>
-        <div id="pdm-thumbs" class="hidden w-full px-3 py-2 bg-white/90 border-t border-slate-200 flex items-center justify-center gap-2 overflow-x-auto"></div>
+        <div id="pdm-thumbs" class="hidden w-full px-3 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-center gap-2 overflow-x-auto"></div>
         <span id="pdm-sale-badge" class="hidden absolute top-3 left-3 bg-rose-600 text-white text-xs font-extrabold px-2.5 py-1 rounded-full shadow">OFERTA</span>
-        <button type="button" onclick="closeProductDetailModal()" class="sm:hidden absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 text-slate-700 flex items-center justify-center shadow">
+        <button type="button" onclick="closeProductDetailModal()" class="sm:hidden absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 border border-slate-200 text-slate-700 flex items-center justify-center shadow">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
@@ -271,6 +277,23 @@
           </button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ================= FULLSCREEN HD PHOTO ZOOM LIGHTBOX ================= -->
+  <div id="photo-lightbox-modal" class="hidden fixed inset-0 bg-slate-950/95 z-[70] flex flex-col" onclick="if(event.target===this) closePhotoLightbox()">
+    <div class="px-4 py-3 flex items-center justify-between border-b border-white/10 text-white shrink-0">
+      <div class="min-w-0">
+        <p id="lb-title" class="font-bold text-sm truncate">Vista Detallada HD</p>
+        <p class="text-[11px] text-slate-400">Usa los botones de zoom o desplázate para leer etiquetas, colores y detalles</p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button type="button" onclick="cycleLightboxZoom()" id="lb-zoom-btn" class="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-extrabold">Zoom 1x → 2x</button>
+        <button type="button" onclick="closePhotoLightbox()" class="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center">✕</button>
+      </div>
+    </div>
+    <div id="lb-scroll-area" class="flex-1 overflow-auto flex items-center justify-center p-4" onclick="if(event.target===this) closePhotoLightbox()">
+      <img id="lb-img" src="" alt="Detalle HD" onclick="cycleLightboxZoom()" class="max-w-full max-h-full object-contain bg-white rounded-2xl shadow-2xl cursor-zoom-in transition-all duration-200">
     </div>
   </div>
 
@@ -657,11 +680,13 @@
 
         // Top Promo Text
         const promoTxt = document.getElementById('st-promo-text');
-        if (Number(store.free_shipping_min) > 0) {
-          promoTxt.innerText = `Envío gratis en compras superiores a ${fmt(store.free_shipping_min)} · Compra directa y segura`;
-        } else if (Number(store.shipping_branch_rate) > 0) {
-          promoTxt.innerText = `Envíos a Sucursal Correo Argentino (${fmt(store.shipping_branch_rate)}) y a Domicilio`;
-        }
+        const promoParts = [];
+        if (store.auto_promo_type === '2x1') promoParts.push('PROMO 2x1 AUTOMÁTICA EN EL CARRITO');
+        else if (store.auto_promo_type === '3x2') promoParts.push('PROMO 3x2 AUTOMÁTICA EN EL CARRITO');
+        else if (store.auto_promo_type === 'pct' && Number(store.auto_promo_pct) > 0) promoParts.push(`-${Number(store.auto_promo_pct)}% OFF AUTOMÁTICO EN TODA LA TIENDA`);
+        if (Number(store.free_shipping_min) > 0) promoParts.push(`Envío gratis superando ${fmt(store.free_shipping_min)}`);
+        else if (Number(store.shipping_branch_rate) > 0) promoParts.push(`Envíos a Sucursal Correo Argentino (${fmt(store.shipping_branch_rate)}) y Domicilio`);
+        if (promoParts.length) promoTxt.innerText = promoParts.join(' · ');
 
         // Trust pills
         const pills = [];
@@ -893,10 +918,10 @@
 
         return `
           <article class="bg-white rounded-2xl border border-slate-200/80 hover:border-slate-300 shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col overflow-hidden group">
-            <!-- Clickable Image Area -->
-            <div onclick="openProductDetailModal('${safeId}')" class="relative aspect-square bg-slate-100/80 overflow-hidden cursor-pointer flex items-center justify-center">
+            <!-- Clickable Image Area (Full uncropped product visibility + HD zoom) -->
+            <div onclick="openProductDetailModal('${safeId}')" class="relative aspect-square bg-white border-b border-slate-100 overflow-hidden cursor-pointer flex items-center justify-center p-2">
               ${imgSrc
-                ? `<img src="${esc(imgSrc)}" alt="${esc(p.name)}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">`
+                ? `<img src="${esc(imgSrc)}" alt="${esc(p.name)}" loading="lazy" class="w-full h-full object-contain group-hover:scale-105 transition-transform duration-300">`
                 : `<div class="flex flex-col items-center justify-center gap-2 text-slate-300 p-4 text-center">
                      <svg class="w-10 h-10" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007Z"/></svg>
                      <span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">${esc(p.category || 'Producto')}</span>
@@ -958,13 +983,17 @@
       const ph = document.getElementById('pdm-placeholder');
       const thumbsBox = document.getElementById('pdm-thumbs');
       const allPhotos = [(p.media_url || p.image_url), ...(Array.isArray(p.gallery) ? p.gallery : [])].filter(Boolean);
+      const zBtn = document.getElementById('pdm-zoom-btn');
+      resetPdmZoom();
       if (allPhotos.length) {
         img.src = allPhotos[0];
         img.classList.remove('hidden');
         ph.classList.add('hidden');
+        if (zBtn) zBtn.classList.remove('hidden');
       } else {
         img.classList.add('hidden');
         ph.classList.remove('hidden');
+        if (zBtn) zBtn.classList.add('hidden');
       }
       if (allPhotos.length > 1) {
         window._pdmPhotos = allPhotos;
@@ -1082,9 +1111,65 @@
       syncPdmAddButtonPrice();
     }
 
+    let _lbZoomLevel = 1;
+    function onPdmZoomMove(e) {
+      const img = document.getElementById('pdm-img');
+      if (!img || img.classList.contains('hidden')) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const xPct = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+      const yPct = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+      img.style.transformOrigin = `${xPct}% ${yPct}%`;
+      img.style.transform = 'scale(2.15)';
+    }
+    function resetPdmZoom() {
+      const img = document.getElementById('pdm-img');
+      if (img) {
+        img.style.transform = 'scale(1)';
+        img.style.transformOrigin = 'center center';
+      }
+    }
+    function openPhotoLightbox() {
+      const src = document.getElementById('pdm-img')?.src || '';
+      if (!src || document.getElementById('pdm-img')?.classList.contains('hidden')) return;
+      _lbZoomLevel = 1;
+      const lbImg = document.getElementById('lb-img');
+      lbImg.src = src;
+      lbImg.style.maxWidth = '100%';
+      lbImg.style.maxHeight = '100%';
+      lbImg.style.width = 'auto';
+      document.getElementById('lb-title').innerText = detailProduct ? detailProduct.name : 'Vista Detallada HD';
+      document.getElementById('lb-zoom-btn').innerText = 'Zoom 1x → 2x';
+      document.getElementById('photo-lightbox-modal').classList.remove('hidden');
+    }
+    function cycleLightboxZoom() {
+      const lbImg = document.getElementById('lb-img');
+      const btn = document.getElementById('lb-zoom-btn');
+      if (!lbImg) return;
+      _lbZoomLevel = _lbZoomLevel === 1 ? 2 : (_lbZoomLevel === 2 ? 3 : 1);
+      if (_lbZoomLevel === 1) {
+        lbImg.style.maxWidth = '100%';
+        lbImg.style.maxHeight = '100%';
+        lbImg.style.width = 'auto';
+        lbImg.className = 'max-w-full max-h-full object-contain bg-white rounded-2xl shadow-2xl cursor-zoom-in transition-all duration-200';
+        btn.innerText = 'Zoom 1x → 2x';
+      } else {
+        lbImg.style.maxWidth = 'none';
+        lbImg.style.maxHeight = 'none';
+        lbImg.style.width = `${_lbZoomLevel * 620}px`;
+        lbImg.className = 'object-contain bg-white rounded-2xl shadow-2xl cursor-zoom-out transition-all duration-200';
+        btn.innerText = _lbZoomLevel === 2 ? 'Zoom 2x → 3x' : 'Volver a 1x';
+      }
+    }
+    function closePhotoLightbox() {
+      document.getElementById('photo-lightbox-modal').classList.add('hidden');
+    }
+
     function selectPdmPhoto(idx) {
       const photos = window._pdmPhotos || [];
-      if (photos[idx]) document.getElementById('pdm-img').src = photos[idx];
+      if (photos[idx]) {
+        resetPdmZoom();
+        document.getElementById('pdm-img').src = photos[idx];
+      }
     }
 
     function syncPdmAddButtonPrice() {
@@ -1247,11 +1332,39 @@
       const subtotal = cart.reduce((s, i) => s + getEffectiveUnitPrice(i) * i.quantity, 0);
       let disc = 0;
       const discParts = [];
+
+      // 1. Promo Automática de Tienda (2x1, 3x2 o % general)
+      const autoType = String(store?.auto_promo_type || 'none').toLowerCase();
+      const autoPct = Number(store?.auto_promo_pct || 0);
+      if (subtotal > 0 && (autoType === '2x1' || autoType === '3x2')) {
+        const gN = autoType === '2x1' ? 2 : 3;
+        const unitArr = [];
+        cart.forEach(i => {
+          const up = getEffectiveUnitPrice(i);
+          for (let k = 0; k < i.quantity; k++) unitArr.push(up);
+        });
+        const freeCnt = Math.floor(unitArr.length / gN);
+        if (freeCnt > 0) {
+          unitArr.sort((a, b) => a - b);
+          const pDisc = Math.round(unitArr.slice(0, freeCnt).reduce((s, x) => s + x, 0) * 100) / 100;
+          disc += pDisc;
+          discParts.push(`Promo ${autoType.toUpperCase()}`);
+        }
+      } else if (subtotal > 0 && autoType === 'pct' && autoPct > 0 && autoPct <= 90) {
+        const pDisc = Math.round(subtotal * (autoPct / 100) * 100) / 100;
+        disc += pDisc;
+        discParts.push(`Promo -${autoPct}%`);
+      }
+
+      // 2. Código Promocional / Cupón
+      const afterAuto = Math.max(0, subtotal - disc);
       if (appliedCoupon && Number(appliedCoupon.pct) > 0) {
-        const cAmt = Math.round(subtotal * (Number(appliedCoupon.pct) / 100) * 100) / 100;
-        disc += cAmt;
+        const cAmt = Math.round(afterAuto * (Number(appliedCoupon.pct) / 100) * 100) / 100;
+        disc = Math.round((disc + cAmt) * 100) / 100;
         discParts.push(`Cupón ${appliedCoupon.code}`);
       }
+
+      // 3. Descuento por Transferencia / Efectivo
       const afterCoupon = Math.max(0, subtotal - disc);
       const trPct = Number(store?.transfer_discount_pct || 0);
       if ((selectedPayMethod === 'transfer' || selectedPayMethod === 'cash') && trPct > 0) {
@@ -1478,10 +1591,21 @@
         document.getElementById('success-modal').classList.remove('hidden');
 
         if (selectedPayMethod === 'mercadopago' && safePay) {
+          const ordObj = data.order || {};
+          const partsTxt = [`Total final: ${fmt(ordObj.total)}`];
+          if (Number(ordObj.discount_amount) > 0) partsTxt.push(`ahorro aplicado -${fmt(ordObj.discount_amount)}`);
+          partsTxt.push(Number(ordObj.shipping_cost) <= 0 ? 'envío bonificado' : `envío ${fmt(ordObj.shipping_cost)}`);
+          redirNotice.innerText = `Abriendo Mercado Pago Seguro automáticamente (${partsTxt.join(' · ')})...`;
           redirNotice.classList.remove('hidden');
           setTimeout(() => {
             window.location.assign(safePay);
-          }, 1000);
+          }, 250);
+        } else if ((selectedPayMethod === 'external_link' || (selectedPayMethod === 'mercadopago' && !safePay)) && safeExtPay) {
+          redirNotice.innerText = `Redirigiendo automáticamente al pago online por ${fmt(data.order.total)}...`;
+          redirNotice.classList.remove('hidden');
+          setTimeout(() => {
+            window.location.assign(safeExtPay);
+          }, 250);
         }
       } catch (err) {
         showBuyerToast(err.message, '⚠️');

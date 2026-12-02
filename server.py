@@ -34,7 +34,7 @@ PORT = int(os.environ.get('PORT', 8080))
 SUBSCRIPTION_PRICE = 10000
 SUBSCRIPTION_DAYS = 90  # 3 meses
 DEFAULT_TRIAL_DAYS = 3  # 3 días de prueba gratis automática al registrarse
-MAX_BODY_BYTES = 8_000_000  # Límite seguro anti-saturación (~8 MB, soporta backups completos)
+MAX_BODY_BYTES = 14_000_000  # Soporta fotos HD 1400px, fotos de empaque y backups completos
 
 DATABASE_URL = os.environ.get('DATABASE_URL', '').strip()
 IS_POSTGRES = bool(DATABASE_URL)
@@ -84,7 +84,7 @@ def sanitize_https_url(val, allow_local=False) -> str:
     return ''
 
 
-def sanitize_image_src(val, max_len=1_200_000) -> str:
+def sanitize_image_src(val, max_len=3_000_000) -> str:
     s = str(val or '').strip()
     if not s or len(s) > max_len:
         return ''
@@ -728,6 +728,8 @@ def init_db():
             external_pay_link TEXT DEFAULT '',
             cash_on_delivery INTEGER DEFAULT 1,
             transfer_discount_pct REAL DEFAULT 0,
+            auto_promo_type TEXT DEFAULT 'none',
+            auto_promo_pct REAL DEFAULT 0,
             coupons_json TEXT DEFAULT '[]',
             shipping_local_rate REAL DEFAULT 0,
             shipping_regional_rate REAL DEFAULT 0,
@@ -739,6 +741,9 @@ def init_db():
             next_folio_number INTEGER DEFAULT 1001,
             receipt_footer_message TEXT DEFAULT '¡Muchas gracias por tu compra! 💖 Preparamos tu pedido con mucho cuidado para despacharlo pronto.',
             mp_access_token TEXT DEFAULT '',
+            ca_api_user TEXT DEFAULT '',
+            ca_api_pass TEXT DEFAULT '',
+            ca_agreement TEXT DEFAULT '',
             staff_pin TEXT DEFAULT '',
             voice_accent TEXT DEFAULT 'argentina',
             voice_template TEXT DEFAULT '¡Pago confirmado! {nombre} abonó {monto} por Mercado Pago.',
@@ -817,6 +822,10 @@ def init_db():
             dispatch_status TEXT DEFAULT 'to_prepare',
             shipping_carrier TEXT DEFAULT '',
             shipping_tracking TEXT DEFAULT '',
+            packing_photo_url TEXT DEFAULT '',
+            pack_checked_count INTEGER DEFAULT 0,
+            pack_total_count INTEGER DEFAULT 0,
+            branch_arrived_at TEXT DEFAULT '',
             timeline_json TEXT DEFAULT '[]',
             notes TEXT DEFAULT '',
             source TEXT DEFAULT 'pos',
@@ -902,7 +911,16 @@ def init_db():
         "ALTER TABLE store_profiles ADD COLUMN shipping_local_rate REAL DEFAULT 0",
         "ALTER TABLE store_profiles ADD COLUMN shipping_regional_rate REAL DEFAULT 0",
         "ALTER TABLE store_profiles ADD COLUMN shipping_patagonia_rate REAL DEFAULT 0",
+        "ALTER TABLE store_profiles ADD COLUMN auto_promo_type TEXT DEFAULT 'none'",
+        "ALTER TABLE store_profiles ADD COLUMN auto_promo_pct REAL DEFAULT 0",
+        "ALTER TABLE store_profiles ADD COLUMN ca_api_user TEXT DEFAULT ''",
+        "ALTER TABLE store_profiles ADD COLUMN ca_api_pass TEXT DEFAULT ''",
+        "ALTER TABLE store_profiles ADD COLUMN ca_agreement TEXT DEFAULT ''",
         "ALTER TABLE orders ADD COLUMN customer_email TEXT DEFAULT ''",
+        "ALTER TABLE orders ADD COLUMN packing_photo_url TEXT DEFAULT ''",
+        "ALTER TABLE orders ADD COLUMN pack_checked_count INTEGER DEFAULT 0",
+        "ALTER TABLE orders ADD COLUMN pack_total_count INTEGER DEFAULT 0",
+        "ALTER TABLE orders ADD COLUMN branch_arrived_at TEXT DEFAULT ''",
     ]
     for alter_sql in migrations:
         try:
@@ -1069,9 +1087,42 @@ def sanitize_profile_for_client(profile_row, conn=None, is_staff=False):
     d['mp_connected'] = bool(raw_mp)
     d['mp_token_masked'] = mask_secret(raw_mp) if not is_staff else ''
     d['mp_access_token'] = ''
+    raw_ca = decrypt_secret(d.get('ca_api_pass') or '', conn)
+    d['ca_connected'] = bool(d.get('ca_api_user') and raw_ca)
+    d['ca_pass_masked'] = mask_secret(raw_ca) if not is_staff else ''
+    d['ca_api_pass'] = ''
     if is_staff:
         d['staff_pin'] = ''
+        d['ca_api_user'] = ''
+        d['ca_agreement'] = ''
     return d
+
+
+def compute_auto_store_promo(profile_row, items_list, subtotal: float):
+    if not profile_row or subtotal <= 0:
+        return 0.0, ''
+    keys = profile_row.keys()
+    ptype = str(profile_row['auto_promo_type'] or 'none').strip().lower() if 'auto_promo_type' in keys else 'none'
+    ppct = float(profile_row['auto_promo_pct'] or 0) if 'auto_promo_pct' in keys else 0.0
+    if ptype in ('2x1', '3x2'):
+        group_n = 2 if ptype == '2x1' else 3
+        unit_prices = []
+        for it in (items_list or []):
+            q = max(0, int(it.get('quantity') or 0))
+            up = max(0.0, float(it.get('unitPrice') or 0))
+            if q > 0 and up > 0:
+                unit_prices.extend([up] * min(q, 500))
+        free_cnt = len(unit_prices) // group_n
+        if free_cnt <= 0:
+            return 0.0, ''
+        unit_prices.sort()
+        disc = round(sum(unit_prices[:free_cnt]), 2)
+        return disc, f"Promo {ptype.upper()} Automática"
+    if ptype == 'pct' and 0 < ppct <= 90:
+        disc = round(subtotal * (ppct / 100.0), 2)
+        lbl_pct = int(ppct) if ppct.is_integer() else ppct
+        return disc, f"Promo Tienda (-{lbl_pct}%)"
+    return 0.0, ''
 
 
 def resolve_mp_currency(profile_row):
@@ -1260,6 +1311,8 @@ def build_platform_backup_dict(conn):
         d = dict(r)
         d['_mp_plain'] = decrypt_secret(d.get('mp_access_token') or '', conn)
         d['mp_access_token'] = ''
+        d['_ca_plain'] = decrypt_secret(d.get('ca_api_pass') or '', conn)
+        d['ca_api_pass'] = ''
         prof_rows.append(d)
     cfg = load_config(conn)
     safe_settings = {
@@ -1377,6 +1430,125 @@ def compute_subscription_info(user_row):
     return status, days_left, exp_str, is_trial
 
 
+def send_stage_notification_async(to_email: str, store_name: str, folio: str, tracking_code: str, stage: str, track_url: str, extra_detail: str = ''):
+    if not to_email or '@' not in to_email:
+        return
+    stage_subjects = {
+        'packed': f'📦 Tu paquete {folio} ya está empacado en {store_name}',
+        'dispatched': f'🚚 ¡En camino! Tu pedido {folio} de {store_name} ya fue despachado',
+        'at_branch': f'📍 ¡LLEGÓ A SUCURSAL! Retirá tu paquete {folio} de {store_name}',
+        'delivered': f'✅ Pedido {folio} entregado — {store_name}',
+    }
+    stage_bodies = {
+        'packed': f'¡Hola!\n\nTu pedido {folio} ({tracking_code}) ya fue verificado, empacado y fotografiado en {store_name}.\nPuedes ver la foto real de tu paquete y su avance aquí:\n{track_url}\n',
+        'dispatched': f'¡Hola!\n\nTu pedido {folio} ({tracking_code}) ya está en camino.\n{extra_detail}\nSigue el viaje en vivo aquí:\n{track_url}\n',
+        'at_branch': f'¡ATENCIÓN! Tu paquete {folio} ({tracking_code}) YA ESTÁ EN LA SUCURSAL DE CORREO ARGENTINO LISTO PARA RETIRAR.\n{extra_detail}\nAcércate con tu DNI y el número de guía antes de los 5 días hábiles para evitar que regrese al remitente.\nVer detalles y guía:\n{track_url}\n',
+        'delivered': f'¡Hola!\n\nEl correo confirmó la entrega de tu pedido {folio} ({tracking_code}).\n¡Muchas gracias por elegir {store_name}!\n{track_url}\n',
+    }
+    subj = stage_subjects.get(stage)
+    body = stage_bodies.get(stage)
+    if not subj or not body:
+        return
+
+    def _worker():
+        try:
+            cfg = load_config()
+            send_smtp_email(cfg, to_email, subj, body)
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def classify_carrier_event_text(ev_text: str) -> str:
+    up = str(ev_text or '').upper()
+    if any(k in up for k in ('ENTREGADO', 'PIEZA ENTREGADA', 'ENTREGA EFECTUADA')):
+        return 'delivered'
+    if any(k in up for k in ('EN ESPERA EN SUCURSAL', 'DISPONIBLE PARA RETIRAR', 'DISPONIBLE EN SUCURSAL', 'LLEGADA A SUCURSAL DE DESTINO', 'EN SUCURSAL PARA RETIRO')):
+        return 'at_branch'
+    if any(k in up for k in ('EN PROCESO DE CLASIFICACION', 'EN CAMINO', 'EN PODER DEL DISTRIBUIDOR', 'INGRESO AL CORREO', 'DESPACHADO')):
+        return 'dispatched'
+    return ''
+
+
+def sync_correo_argentino_orders(target_user_id=None) -> int:
+    updated_count = 0
+    conn = get_db()
+    try:
+        if target_user_id is not None:
+            profs = conn.execute("SELECT * FROM store_profiles WHERE user_id = ? AND ca_api_user != '' AND ca_api_pass != ''", (target_user_id,)).fetchall()
+        else:
+            profs = conn.execute("SELECT * FROM store_profiles WHERE ca_api_user != '' AND ca_api_pass != ''").fetchall()
+        cfg = load_config(conn)
+        base_url = (cfg.get('PUBLIC_BASE_URL') or os.environ.get('RENDER_EXTERNAL_URL') or '').rstrip('/')
+        for prof in profs:
+            ca_user = (prof['ca_api_user'] or '').strip()
+            ca_pass = decrypt_secret(prof['ca_api_pass'] or '', conn).strip()
+            if not (ca_user and ca_pass):
+                continue
+            orders = conn.execute(
+                "SELECT * FROM orders WHERE user_id = ? AND shipping_tracking != '' AND dispatch_status IN ('dispatched', 'at_branch') LIMIT 40",
+                (prof['user_id'],)
+            ).fetchall()
+            if not orders:
+                continue
+            try:
+                cred_b64 = base64.b64encode(f"{ca_user}:{ca_pass}".encode('utf-8')).decode('ascii')
+                t_req = urllib.request.Request(
+                    'https://api.correoargentino.com.ar/micorreo/v1/token',
+                    data=b'',
+                    headers={'Authorization': f'Basic {cred_b64}', 'User-Agent': 'VentaFlow-Logistics/12.0'},
+                    method='POST'
+                )
+                with urllib.request.urlopen(t_req, timeout=10) as t_rs:
+                    tok_data = json.loads(t_rs.read().decode('utf-8'))
+                jwt_tok = tok_data.get('token', '')
+                if not jwt_tok:
+                    continue
+                for o in orders:
+                    guide = re.sub(r'[^A-Za-z0-9]', '', o['shipping_tracking'] or '')
+                    if len(guide) < 8:
+                        continue
+                    q_req = urllib.request.Request(
+                        f'https://api.correoargentino.com.ar/micorreo/v1/shipping/tracking?shippingId={guide}',
+                        headers={'Authorization': f'Bearer {jwt_tok}', 'User-Agent': 'VentaFlow-Logistics/12.0'},
+                        method='GET'
+                    )
+                    with urllib.request.urlopen(q_req, timeout=10) as q_rs:
+                        tr_res = json.loads(q_rs.read().decode('utf-8'))
+                    events = tr_res if isinstance(tr_res, list) else (tr_res.get('events') or tr_res.get('eventos') or [])
+                    detected_stage = ''
+                    detected_desc = ''
+                    for ev in events:
+                        txt = ' '.join(str(ev.get(k) or '') for k in ('event', 'status', 'estado', 'description', 'descripcion', 'branch', 'planta'))
+                        st_cand = classify_carrier_event_text(txt)
+                        if st_cand == 'delivered':
+                            detected_stage = 'delivered'
+                            detected_desc = txt.strip()[:160]
+                            break
+                        if st_cand == 'at_branch' and detected_stage != 'delivered':
+                            detected_stage = 'at_branch'
+                            detected_desc = txt.strip()[:160]
+                    if detected_stage and detected_stage != o['dispatch_status']:
+                        now_iso = utc_now().isoformat()
+                        if detected_stage == 'at_branch':
+                            tl_new = append_timeline_event(o['timeline_json'], 'at_branch', '¡Llegó a Sucursal Correo Argentino! Listo para retirar con DNI', detected_desc or f"Guía {o['shipping_tracking']}")
+                            conn.execute("UPDATE orders SET dispatch_status = 'at_branch', branch_arrived_at = ?, timeline_json = ? WHERE id = ?", (now_iso, tl_new, o['id']))
+                        elif detected_stage == 'delivered':
+                            tl_new = append_timeline_event(o['timeline_json'], 'delivered', 'Entrega confirmada automáticamente por Correo Argentino', detected_desc or f"Guía {o['shipping_tracking']}")
+                            conn.execute("UPDATE orders SET dispatch_status = 'delivered', timeline_json = ? WHERE id = ?", (tl_new, o['id']))
+                        conn.commit()
+                        updated_count += 1
+                        if o['customer_email']:
+                            t_url = f"{base_url}/seguimiento.html?code={o['tracking_code']}" if base_url else f"/seguimiento.html?code={o['tracking_code']}"
+                            send_stage_notification_async(o['customer_email'], prof['name'], o['folio_number'], o['tracking_code'], detected_stage, t_url, f"Guía Correo Argentino: {o['shipping_tracking']}")
+            except Exception:
+                pass
+    finally:
+        conn.close()
+    return updated_count
+
+
 def start_keepalive_daemon():
     def _loop():
         try:
@@ -1393,12 +1565,14 @@ def start_keepalive_daemon():
                     cleanup_expired_auth_tokens(c)
                 finally:
                     c.close()
+                if ticks % 2 == 0:  # cada ~18 min sincroniza guías activas con Correo Argentino MiCorreo API
+                    sync_correo_argentino_orders()
                 if ticks % 80 == 0:  # cada ~12 horas asegura respaldo diario fresco
                     run_daily_auto_backup()
                 cfg = load_config()
                 base = (cfg.get('PUBLIC_BASE_URL') or os.environ.get('RENDER_EXTERNAL_URL') or '').rstrip('/')
                 if base.startswith('https://'):
-                    req = urllib.request.Request(f"{base}/api/ping", headers={'User-Agent': 'VentaFlow-KeepAlive/11.0'})
+                    req = urllib.request.Request(f"{base}/api/ping", headers={'User-Agent': 'VentaFlow-KeepAlive/12.0'})
                     with urllib.request.urlopen(req, timeout=10) as _:
                         pass
             except Exception:
@@ -1690,7 +1864,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 trial_days = int(cfg.get('TRIAL_DAYS') or DEFAULT_TRIAL_DAYS)
                 self.send_json(200, {
                     'ok': True,
-                    'version': '11.0-enterprise',
+                    'version': '12.0-logistics',
                     'database': 'postgresql' if IS_POSTGRES else 'sqlite',
                     'db_provider': detect_db_provider(),
                     'mp_platform_configured': bool(cfg.get('PLATFORM_MP_ACCESS_TOKEN') or cfg.get('PLATFORM_MP_PAY_LINK')),
@@ -2019,6 +2193,14 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'dispatch_status': order['dispatch_status'],
                         'shipping_carrier': order['shipping_carrier'],
                         'shipping_tracking': order['shipping_tracking'],
+                        'has_packing_photo': bool(order['packing_photo_url'] if 'packing_photo_url' in order.keys() else ''),
+                        'packing_photo_media_url': (
+                            f"/api/public/media/packing/{order['tracking_code']}?v={hashlib.sha1((order['packing_photo_url'] or '').encode('ascii', errors='ignore')).hexdigest()[:10]}"
+                            if ('packing_photo_url' in order.keys() and (order['packing_photo_url'] or '').startswith('data:image/')) else ''
+                        ),
+                        'pack_checked_count': int(order['pack_checked_count'] or 0) if 'pack_checked_count' in order.keys() else 0,
+                        'pack_total_count': int(order['pack_total_count'] or 0) if 'pack_total_count' in order.keys() else 0,
+                        'branch_arrived_at': (order['branch_arrived_at'] or '') if 'branch_arrived_at' in order.keys() else '',
                         'requires_phone_last4': len(re.sub(r'\D', '', order['customer_phone'] or '')) >= 4,
                         'timeline': tl,
                         'notes': order['notes'],
@@ -2028,6 +2210,38 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 })
             finally:
                 conn.close()
+            return
+
+        # Endpoint binario optimizado para foto real del paquete empacado
+        if path.startswith('/api/public/media/packing/'):
+            tcode = re.sub(r'[^A-Z0-9\-]', '', path.split('/')[5].strip().upper())[:24]
+            conn = get_db()
+            try:
+                orow = conn.execute('SELECT packing_photo_url FROM orders WHERE tracking_code = ?', (tcode,)).fetchone()
+            finally:
+                conn.close()
+            src = (orow['packing_photo_url'] if orow and 'packing_photo_url' in orow.keys() else '') or ''
+            m = re.match(r'^data:(image/(?:png|jpeg|jpg|webp));base64,(.+)$', src, re.S)
+            if not m:
+                self.send_json(404, {'error': 'Foto de empaque no disponible'})
+                return
+            etag = f'"{hashlib.sha1(src.encode("ascii", errors="ignore")).hexdigest()[:16]}"'
+            if (self.headers.get('If-None-Match') or '').strip() == etag:
+                self.send_response(304)
+                self.send_security_headers()
+                self.send_header('ETag', etag)
+                self.send_header('Cache-Control', 'public, max-age=86400')
+                self.end_headers()
+                return
+            raw = base64.b64decode(m.group(2))
+            self.send_response(200)
+            self.send_security_headers()
+            self.send_header('Content-Type', m.group(1).replace('jpg', 'jpeg'))
+            self.send_header('ETag', etag)
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
             return
 
         # Endpoint binario optimizado con ETag y caché HTTP para imágenes de catálogo
@@ -2137,6 +2351,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'external_pay_link': profile['external_pay_link'] or '',
                         'cash_on_delivery': bool(profile['cash_on_delivery']),
                         'transfer_discount_pct': float(profile['transfer_discount_pct'] or 0),
+                        'auto_promo_type': (profile['auto_promo_type'] or 'none') if 'auto_promo_type' in profile.keys() else 'none',
+                        'auto_promo_pct': float(profile['auto_promo_pct'] or 0) if 'auto_promo_pct' in profile.keys() else 0.0,
                         'has_coupons': has_coupons,
                         'shipping_local_rate': float(profile['shipping_local_rate'] or 0),
                         'shipping_regional_rate': float(profile['shipping_regional_rate'] or 0),
@@ -3193,6 +3409,133 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        # Progreso automático en vivo del empacador (al controlar el 1er ítem pasa solo a 'preparing')
+        if path.startswith('/api/orders/') and path.endswith('/pack-progress'):
+            order_id = path.split('/')[3]
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (order_id, user['id'])).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                checked = max(0, int(body.get('checked') or 0))
+                total_u = max(1, int(body.get('total') or 1))
+                cur_st = order['dispatch_status']
+                tl_json = order['timeline_json'] or '[]'
+                if cur_st == 'to_prepare' and checked > 0:
+                    cur_st = 'preparing'
+                    tl_json = append_timeline_event(tl_json, 'preparing', 'Armando tu pedido en este momento', f"{checked} de {total_u} unidades controladas")
+                conn.execute(
+                    'UPDATE orders SET dispatch_status = ?, pack_checked_count = ?, pack_total_count = ?, timeline_json = ? WHERE id = ? AND user_id = ?',
+                    (cur_st, checked, total_u, tl_json, order_id, user['id'])
+                )
+                conn.commit()
+                updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
+                self.send_json(200, {'ok': True, 'order': dict(updated)})
+            finally:
+                conn.close()
+            return
+
+        # Cierre automático de empaque con foto real del paquete cerrado -> pasa solo a 'packed' y avisa al cliente
+        if path.startswith('/api/orders/') and path.endswith('/complete-packing'):
+            order_id = path.split('/')[3]
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (order_id, user['id'])).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                photo_src = sanitize_image_src(body.get('packing_photo_url') or '', max_len=3_000_000)
+                total_u = max(1, int(body.get('total') or order['pack_total_count'] or 1))
+                det = 'Control de calidad completado con foto del paquete sellado' if photo_src else 'Control de unidades verificado y caja cerrada'
+                tl_json = append_timeline_event(order['timeline_json'], 'packed', 'Paquete empacado y listo para despacho', det)
+                if photo_src:
+                    conn.execute(
+                        "UPDATE orders SET dispatch_status = 'packed', packing_photo_url = ?, pack_checked_count = ?, pack_total_count = ?, timeline_json = ? WHERE id = ? AND user_id = ?",
+                        (photo_src, total_u, total_u, tl_json, order_id, user['id'])
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE orders SET dispatch_status = 'packed', pack_checked_count = ?, pack_total_count = ?, timeline_json = ? WHERE id = ? AND user_id = ?",
+                        (total_u, total_u, tl_json, order_id, user['id'])
+                    )
+                conn.commit()
+                updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
+                if order['customer_email']:
+                    prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
+                    b_url = self.get_base_url(conn)
+                    send_stage_notification_async(order['customer_email'], prof['name'] if prof else 'Tienda', order['folio_number'], order['tracking_code'], 'packed', f"{b_url}/seguimiento.html?code={order['tracking_code']}")
+                self.send_json(200, {'ok': True, 'order': dict(updated)})
+            finally:
+                conn.close()
+            return
+
+        # Pistola de Despacho Rápido: escanea código del pedido (PED-... / #folio / id) + guía del correo -> pasa solo a 'dispatched'
+        if path == '/api/orders/scan-dispatch':
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                raw_code = str(body.get('order_code') or '').strip()
+                guide = str(body.get('shipping_tracking') or '').strip().upper()[:80]
+                carrier = str(body.get('shipping_carrier') or 'Correo Argentino').strip()[:60]
+                if not raw_code or not guide:
+                    self.send_json(400, {'error': 'Escanea o ingresa el código del pedido y la guía de seguimiento.'})
+                    return
+                norm_up = raw_code.upper()
+                folio_cand = '#' + norm_up.lstrip('#').zfill(6) if norm_up.lstrip('#').isdigit() else norm_up
+                order = conn.execute(
+                    '''SELECT * FROM orders
+                       WHERE user_id = ? AND dispatch_status != 'cancelled'
+                         AND (id = ? OR upper(tracking_code) = ? OR upper(folio_number) = ?)
+                       LIMIT 1''',
+                    (user['id'], raw_code, norm_up, folio_cand)
+                ).fetchone()
+                if not order:
+                    self.send_json(404, {'error': f'No se encontró ningún pedido activo con el código "{raw_code}".'})
+                    return
+                tl_json = append_timeline_event(order['timeline_json'], 'dispatched', 'Paquete despachado automáticamente por escáner', f"{carrier} — Guía: {guide}")
+                conn.execute(
+                    "UPDATE orders SET dispatch_status = 'dispatched', shipping_carrier = ?, shipping_tracking = ?, timeline_json = ? WHERE id = ? AND user_id = ?",
+                    (carrier, guide, tl_json, order['id'], user['id'])
+                )
+                conn.commit()
+                updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order['id'],)).fetchone()
+                if order['customer_email']:
+                    prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
+                    b_url = self.get_base_url(conn)
+                    send_stage_notification_async(order['customer_email'], prof['name'] if prof else 'Tienda', order['folio_number'], order['tracking_code'], 'dispatched', f"{b_url}/seguimiento.html?code={order['tracking_code']}", f"{carrier} — Guía: {guide}")
+                self.send_json(200, {'ok': True, 'order': dict(updated)})
+            finally:
+                conn.close()
+            return
+
+        # Sincronización bajo demanda con API oficial MiCorreo de Correo Argentino
+        if path == '/api/orders/sync-carrier':
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                uid = user['id']
+            finally:
+                conn.close()
+            synced = sync_correo_argentino_orders(uid)
+            conn2 = get_db()
+            try:
+                all_orders = [dict(r) for r in conn2.execute('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 300', (uid,)).fetchall()]
+            finally:
+                conn2.close()
+            self.send_json(200, {'ok': True, 'updated_shipments': synced, 'orders': all_orders})
+            return
+
         # Anular pedido y devolver automáticamente todo el stock (incluyendo variantes)
         if path.startswith('/api/orders/') and path.endswith('/cancel-restock'):
             order_id = path.split('/')[3]
@@ -3445,7 +3788,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if not order:
                     self.send_json(404, {'error': 'Pedido no encontrado'})
                     return
-                if order['dispatch_status'] == 'dispatched':
+                if order['dispatch_status'] in ('dispatched', 'at_branch'):
                     new_tl = append_timeline_event(order['timeline_json'], 'delivered', 'Recepción del paquete confirmada por el cliente', '¡Entregado con éxito!')
                     conn.execute("UPDATE orders SET dispatch_status = 'delivered', timeline_json = ? WHERE id = ?", (new_tl, order['id']))
                     conn.commit()
@@ -3586,13 +3929,19 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(400, {'error': 'Productos inválidos.'})
                     return
 
-                # Descuentos automáticos (Cupón + % Transferencia)
+                # Descuentos automáticos acumulables (Promo Automática 2x1/3x2/% + Cupón + % Transferencia)
                 discount_amount = 0.0
                 disc_parts = []
+                auto_disc, auto_lbl = compute_auto_store_promo(profile, enriched_items, subtotal)
+                if auto_disc > 0:
+                    discount_amount += auto_disc
+                    disc_parts.append(auto_lbl)
+
+                after_auto = max(0.0, subtotal - discount_amount)
                 coupon_obj = find_active_coupon(profile, body.get('coupon_code') or '')
                 if coupon_obj:
-                    c_disc = round(subtotal * (coupon_obj['pct'] / 100.0), 2)
-                    discount_amount += c_disc
+                    c_disc = round(after_auto * (coupon_obj['pct'] / 100.0), 2)
+                    discount_amount = round(discount_amount + c_disc, 2)
                     disc_parts.append(f"Cupón {coupon_obj['code']} (-{int(coupon_obj['pct'])}%)")
 
                 after_coupon = max(0.0, subtotal - discount_amount)
@@ -3627,16 +3976,26 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 mp_link = ''
                 mp_warning = ''
                 mp_token = decrypt_secret(profile['mp_access_token'], conn)
-                if mp_token:
+                if mp_token and grand_total > 0:
                     base_url = self.get_base_url(conn)
+                    summary_parts = [f"{it['quantity']}x {it['productName']}" for it in enriched_items[:5]]
+                    if discount_amount > 0:
+                        summary_parts.append(f"Ahorro: -{discount_amount:,.0f} ({discount_label})")
+                    summary_parts.append("Envío GRATIS" if shipping_cost <= 0 else f"Envío: {shipping_cost:,.0f}")
                     pref_payload = {
                         "items": [{
                             "id": tracking_code,
-                            "title": f"Pedido {folio_str} - {profile['name']}",
+                            "title": f"Pedido {folio_str} — {profile['name']}",
+                            "description": " | ".join(summary_parts)[:250],
                             "quantity": 1,
                             "currency_id": resolve_mp_currency(profile),
-                            "unit_price": float(grand_total)
+                            "unit_price": round(float(grand_total), 2)
                         }],
+                        "payer": {
+                            "name": cname[:80],
+                            **({"email": cemail} if cemail and '@' in cemail else {})
+                        },
+                        "statement_descriptor": re.sub(r'[^A-Za-z0-9 ]', '', profile['name'] or 'TIENDA')[:13].strip() or "VENTAFLOW",
                         "external_reference": f"order_{oid}",
                         "back_urls": {
                             "success": f"{base_url}/seguimiento.html?code={tracking_code}",
@@ -4084,9 +4443,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'custom_color', 'business_mode', 'phone', 'address', 'origin_postal_code', 'origin_province',
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol', 'tax_label',
                     'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link', 'cash_on_delivery',
-                    'transfer_discount_pct', 'coupons_json', 'shipping_local_rate', 'shipping_regional_rate',
+                    'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct', 'coupons_json',
+                    'shipping_local_rate', 'shipping_regional_rate',
                     'shipping_patagonia_rate', 'shipping_flat_rate', 'shipping_branch_rate', 'free_shipping_min', 'allow_pickup',
-                    'next_folio_number', 'receipt_footer_message', 'mp_access_token', 'staff_pin',
+                    'next_folio_number', 'receipt_footer_message', 'mp_access_token',
+                    'ca_api_user', 'ca_api_pass', 'ca_agreement', 'staff_pin',
                     'voice_accent', 'voice_template', 'voice_enabled'
                 ]
                 for sp in snap.get('store_profiles', []):
@@ -4096,6 +4457,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     sp_copy = dict(sp)
                     mp_plain = sp_copy.pop('_mp_plain', '') or ''
                     sp_copy['mp_access_token'] = encrypt_secret(mp_plain, conn) if mp_plain else ''
+                    ca_plain = sp_copy.pop('_ca_plain', '') or ''
+                    sp_copy['ca_api_pass'] = encrypt_secret(ca_plain, conn) if ca_plain else ''
                     sp_copy['slug'] = ensure_unique_slug(conn, sp_copy.get('slug') or sp_copy.get('name') or 'tienda', real_uid)
                     ex_p = conn.execute('SELECT user_id, mp_access_token FROM store_profiles WHERE user_id = ?', (real_uid,)).fetchone()
                     if ex_p and not sp_copy['mp_access_token'] and ex_p['mp_access_token']:
@@ -4243,6 +4606,21 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     else:
                         del body['mp_access_token']
 
+                if body.get('clear_ca_pass') is True:
+                    body['ca_api_pass'] = ''
+                elif 'ca_api_pass' in body:
+                    ca_pw = str(body['ca_api_pass'] or '').strip()
+                    if ca_pw:
+                        body['ca_api_pass'] = encrypt_secret(ca_pw, conn)
+                    else:
+                        del body['ca_api_pass']
+
+                if 'auto_promo_type' in body:
+                    apt = str(body['auto_promo_type'] or 'none').strip().lower()
+                    body['auto_promo_type'] = apt if apt in ('none', '2x1', '3x2', 'pct') else 'none'
+                if 'auto_promo_pct' in body:
+                    body['auto_promo_pct'] = max(0.0, min(90.0, float(body['auto_promo_pct'] or 0)))
+
                 if 'coupons' in body and isinstance(body['coupons'], list):
                     clean_coupons = []
                     for c in body['coupons'][:30]:
@@ -4257,10 +4635,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'custom_color', 'business_mode', 'phone', 'address', 'origin_postal_code', 'origin_province',
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol',
                     'tax_label', 'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link',
-                    'cash_on_delivery', 'transfer_discount_pct', 'coupons_json',
+                    'cash_on_delivery', 'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct', 'coupons_json',
                     'shipping_local_rate', 'shipping_regional_rate', 'shipping_patagonia_rate', 'shipping_flat_rate',
                     'shipping_branch_rate', 'free_shipping_min',
                     'allow_pickup', 'next_folio_number', 'receipt_footer_message', 'mp_access_token',
+                    'ca_api_user', 'ca_api_pass', 'ca_agreement',
                     'staff_pin', 'voice_accent', 'voice_template'
                 ]
                 set_clauses = []
@@ -4393,19 +4772,34 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 tl_json = existing['timeline_json'] or '[]'
+                extra_branch_ts = None
+                notify_stage = ''
+                notify_det = ''
                 if not is_staff and 'payment_status' in body and body['payment_status'] == 'paid' and existing['payment_status'] != 'paid':
                     tl_json = append_timeline_event(tl_json, 'paid', 'Abono verificado y aprobado por la tienda', '')
                 if 'dispatch_status' in body and body['dispatch_status'] != existing['dispatch_status']:
                     st = body['dispatch_status']
                     carrier = str(body.get('shipping_carrier') or existing['shipping_carrier'] or '').strip()
                     trk = str(body.get('shipping_tracking') or existing['shipping_tracking'] or '').strip()
-                    if st == 'packed':
+                    if st == 'preparing':
+                        tl_json = append_timeline_event(tl_json, 'preparing', 'Armando tu pedido en este momento', '')
+                    elif st == 'packed':
                         tl_json = append_timeline_event(tl_json, 'packed', 'Paquete preparado y empacado', 'Listo para despacho')
+                        notify_stage = 'packed'
                     elif st == 'dispatched':
                         det = ' — '.join(x for x in [carrier, f"Guía: {trk}" if trk else ''] if x)
                         tl_json = append_timeline_event(tl_json, 'dispatched', 'Paquete despachado en correo / transporte', det)
+                        notify_stage = 'dispatched'
+                        notify_det = det
+                    elif st == 'at_branch':
+                        det = ' — '.join(x for x in [carrier or 'Correo Argentino', f"Guía: {trk}" if trk else '', existing['branch_name'] or ''] if x)
+                        tl_json = append_timeline_event(tl_json, 'at_branch', '¡Llegó a Sucursal Correo Argentino! Listo para retirar con DNI', det)
+                        extra_branch_ts = utc_now().isoformat()
+                        notify_stage = 'at_branch'
+                        notify_det = det
                     elif st == 'delivered':
                         tl_json = append_timeline_event(tl_json, 'delivered', 'Paquete entregado', '')
+                        notify_stage = 'delivered'
 
                 allowed = [
                     'payment_status', 'dispatch_status', 'shipping_carrier', 'shipping_tracking',
@@ -4415,6 +4809,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     allowed = [f for f in allowed if f != 'payment_status']
                 set_clauses = ['timeline_json = ?']
                 values = [tl_json]
+                if extra_branch_ts:
+                    set_clauses.append('branch_arrived_at = ?')
+                    values.append(extra_branch_ts)
                 for f in allowed:
                     if f in body:
                         set_clauses.append(f"{f} = ?")
@@ -4423,6 +4820,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.execute(f"UPDATE orders SET {', '.join(set_clauses)} WHERE id = ? AND user_id = ?", values)
                 conn.commit()
                 order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (oid, user['id'])).fetchone()
+                if notify_stage and order and ('customer_email' in order.keys()) and order['customer_email']:
+                    prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
+                    b_url = self.get_base_url(conn)
+                    send_stage_notification_async(order['customer_email'], prof['name'] if prof else 'Tienda', order['folio_number'], order['tracking_code'], notify_stage, f"{b_url}/seguimiento.html?code={order['tracking_code']}", notify_det)
                 self.send_json(200, {'order': dict(order) if order else None})
             finally:
                 conn.close()

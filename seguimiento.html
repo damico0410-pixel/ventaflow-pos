@@ -99,6 +99,36 @@
     <!-- ORDER PORTAL CONTENT -->
     <div id="order-box" class="hidden space-y-6">
 
+      <!-- URGENT BRANCH PICKUP ALERT BANNER (AT_BRANCH) -->
+      <div id="branch-pickup-banner" class="hidden p-5 sm:p-6 bg-amber-50 border-2 border-amber-400 rounded-3xl text-amber-950 space-y-3 shadow-md">
+        <div class="flex items-start gap-3.5">
+          <div class="w-12 h-12 rounded-2xl bg-amber-500 text-slate-950 flex items-center justify-center shrink-0 shadow">
+            <i data-lucide="map-pin" class="w-6 h-6"></i>
+          </div>
+          <div class="space-y-1">
+            <span class="inline-block text-[10px] font-black uppercase tracking-widest px-2.5 py-0.5 rounded-full bg-amber-200 text-amber-950">Listo para Retirar</span>
+            <h2 class="font-extrabold text-base sm:text-lg text-slate-950">¡Tu paquete ya llegó a la Sucursal de Correo Argentino!</h2>
+            <p id="branch-pickup-detail" class="text-xs sm:text-sm text-amber-900 leading-relaxed">Acércate con tu <strong>DNI físico</strong> y tu número de guía dentro de los próximos <strong>5 días hábiles</strong> para retirarlo.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- BUYER LIVE MOBILE ALERT SUBSCRIPTION BAR -->
+      <div id="push-alert-bar" class="p-4 bg-slate-950 text-white rounded-3xl flex items-center justify-between gap-3 flex-wrap shadow-md no-print">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-2xl bg-white/10 text-emerald-400 flex items-center justify-center shrink-0">
+            <i data-lucide="bell-ring" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <p class="font-bold text-xs sm:text-sm">Alertas en vivo en este dispositivo</p>
+            <p id="push-alert-sub" class="text-[11px] text-slate-300">Recibe aviso sonoro y notificación apenas tu paquete se empaque o llegue a la sucursal.</p>
+          </div>
+        </div>
+        <button type="button" id="btn-enable-push" onclick="enableBuyerOrderPush()" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs shrink-0 shadow transition-all">
+          Activar Avisos
+        </button>
+      </div>
+
       <!-- Celebration Banner on Return from Mercado Pago -->
       <div id="mp-approved-banner" class="hidden p-4 sm:p-5 bg-emerald-50 border-2 border-emerald-300 rounded-3xl text-emerald-950 flex items-center gap-3.5 shadow-sm">
         <span class="text-3xl shrink-0">🎉</span>
@@ -179,27 +209,47 @@
           </div>
         </div>
 
-        <!-- 4-Step Visual Progress -->
-        <div class="grid grid-cols-4 gap-2 sm:gap-3 text-center">
-          <div id="step-to_prepare" class="p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
-            <i data-lucide="package" class="w-5 h-5"></i>
-            <span class="text-[11px] sm:text-xs font-bold block">Preparando</span>
+        <!-- 6-Step Automated Visual Progress -->
+        <div class="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center">
+          <div id="step-to_prepare" class="p-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
+            <i data-lucide="clipboard-check" class="w-5 h-5"></i>
+            <span class="text-[11px] font-bold block">Recibido</span>
           </div>
-          <div id="step-packed" class="p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
+          <div id="step-preparing" class="p-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
+            <i data-lucide="package-open" class="w-5 h-5"></i>
+            <span class="text-[11px] font-bold block">Armando</span>
+          </div>
+          <div id="step-packed" class="p-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
             <i data-lucide="box" class="w-5 h-5"></i>
-            <span class="text-[11px] sm:text-xs font-bold block">Empacado</span>
+            <span class="text-[11px] font-bold block">Empacado</span>
           </div>
-          <div id="step-dispatched" class="p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
+          <div id="step-dispatched" class="p-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
             <i data-lucide="truck" class="w-5 h-5"></i>
-            <span class="text-[11px] sm:text-xs font-bold block">En Camino</span>
+            <span class="text-[11px] font-bold block">En Camino</span>
           </div>
-          <div id="step-delivered" class="p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
+          <div id="step-at_branch" class="p-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
+            <i data-lucide="map-pin" class="w-5 h-5"></i>
+            <span class="text-[11px] font-bold block">En Sucursal</span>
+          </div>
+          <div id="step-delivered" class="p-2.5 sm:p-3 rounded-2xl border transition-all flex flex-col items-center gap-1.5">
             <i data-lucide="check-circle-2" class="w-5 h-5"></i>
-            <span class="text-[11px] sm:text-xs font-bold block">Entregado</span>
+            <span class="text-[11px] font-bold block">Entregado</span>
           </div>
         </div>
 
         <div id="stage-explanation-box" class="p-3.5 st-soft-bg rounded-2xl text-xs sm:text-sm font-bold text-slate-800 text-center"></div>
+
+        <!-- REAL PACKING PHOTO PROOF CARD -->
+        <div id="packing-photo-card" class="hidden p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <i data-lucide="camera" class="w-4 h-4 text-emerald-700"></i>
+              <span class="text-xs font-extrabold text-emerald-950">Foto Real de Control de tu Paquete Armado</span>
+            </div>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900">Verificado</span>
+          </div>
+          <img id="packing-photo-img" src="" alt="Tu paquete empacado" onclick="window.open(this.src, '_blank')" class="w-full max-h-72 object-contain bg-white rounded-xl border border-emerald-200 cursor-zoom-in shadow-sm">
+        </div>
       </section>
 
       <!-- RESPONSIVE 2-COLUMN DETAILS GRID -->
@@ -323,14 +373,99 @@
       dark:   { bg: '#F8FAFC', soft: '#E2E8F0', grad: 'linear-gradient(135deg, #0F172A 0%, #334155 60%, #1E293B 100%)', accent: '#0F172A' }
     };
 
-    const STEPS = ['to_prepare', 'packed', 'dispatched', 'delivered'];
+    const STEPS = ['to_prepare', 'preparing', 'packed', 'dispatched', 'at_branch', 'delivered'];
     const STAGE_EXPLANATIONS = {
-      to_prepare: '📦 Tu pedido está registrado en la tienda y en fila de preparación.',
-      packed: '🎁 ¡Tus productos ya fueron controlados, empacados y etiquetados para salir!',
-      dispatched: '🚚 ¡Tu paquete ya está en manos del correo! Usa tu guía abajo para ver el recorrido.',
-      delivered: '✅ Paquete entregado con éxito. ¡Muchas gracias por tu compra!',
-      cancelled: '⚠️ Este pedido figura como anulado. Ante cualquier consulta escríbenos por WhatsApp.'
+      to_prepare: 'Tu pedido ingresó automáticamente a la cola de preparación.',
+      preparing: 'El equipo está armando y controlando tus productos en este preciso momento.',
+      packed: '¡Tus productos ya fueron controlados, fotografiados y sellados para salir!',
+      dispatched: '¡Tu paquete ya está en viaje por el correo! Sigue el recorrido con tu guía abajo.',
+      at_branch: '¡LLEGÓ A LA SUCURSAL DE CORREO ARGENTINO! Acércate con tu DNI y número de guía antes de 5 días hábiles.',
+      delivered: 'Paquete entregado con éxito. ¡Muchas gracias por tu compra!',
+      cancelled: 'Este pedido figura como anulado. Ante cualquier consulta escríbenos por WhatsApp.'
     };
+
+    function playBuyerAlertChime() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = new AC();
+        [880, 1174.6, 1568].forEach((f, idx) => {
+          const t0 = ctx.currentTime + idx * 0.12;
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(f, t0);
+          g.gain.setValueAtTime(0.24, t0);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.35);
+          osc.connect(g);
+          g.connect(ctx.destination);
+          osc.start(t0);
+          osc.stop(t0 + 0.35);
+        });
+      } catch (e) {}
+    }
+
+    async function enableBuyerOrderPush() {
+      playBuyerAlertChime();
+      try {
+        if ('serviceWorker' in navigator) await navigator.serviceWorker.register('/sw.js');
+        if ('Notification' in window) {
+          const perm = await Notification.requestPermission();
+          if (perm === 'granted') {
+            localStorage.setItem('vf_buyer_push_on', '1');
+            syncPushButtonUI();
+            showToast('¡Alertas activadas en tu celular! Te avisaremos cada avance.');
+            return;
+          }
+        }
+      } catch (e) {}
+      localStorage.setItem('vf_buyer_push_on', '1');
+      syncPushButtonUI();
+      showToast('Aviso sonoro en vivo activado');
+    }
+
+    function syncPushButtonUI() {
+      const btn = document.getElementById('btn-enable-push');
+      const sub = document.getElementById('push-alert-sub');
+      const granted = ('Notification' in window && Notification.permission === 'granted') || localStorage.getItem('vf_buyer_push_on') === '1';
+      if (btn && granted) {
+        btn.innerText = 'Avisos Activos ✓';
+        btn.className = 'px-4 py-2 rounded-xl bg-white/15 text-emerald-300 font-extrabold text-xs shrink-0';
+      }
+      if (sub && granted) {
+        sub.innerText = 'Te notificaremos automáticamente cuando tu paquete avance o llegue a la sucursal.';
+      }
+    }
+
+    async function fireStageChangeNotification(order, storeName) {
+      const key = `vf_stage_${order.tracking_code}`;
+      const prev = localStorage.getItem(key);
+      localStorage.setItem(key, order.dispatch_status);
+      if (!prev || prev === order.dispatch_status) return;
+      playBuyerAlertChime();
+      const titles = {
+        preparing: '🧑‍🔧 ¡Estamos armando tu pedido ahora!',
+        packed: '📦 ¡Tu paquete ya fue empacado y fotografiado!',
+        dispatched: '🚚 ¡Tu pedido salió en camino!',
+        at_branch: '📍 ¡LLEGÓ A LA SUCURSAL! Ya puedes ir a retirarlo',
+        delivered: '✅ ¡Tu paquete figura como entregado!'
+      };
+      const title = titles[order.dispatch_status] || 'Actualización de tu pedido';
+      const body = order.dispatch_status === 'at_branch'
+        ? `Pedido ${order.folio_number} disponible en Sucursal Correo Argentino. Lleva tu DNI y guía ${order.shipping_tracking || ''}.`
+        : `${storeName || 'Tienda'}: ${STAGE_EXPLANATIONS[order.dispatch_status] || ''}`;
+      showToast(title);
+      try {
+        if ('Notification' in window && Notification.permission === 'granted') {
+          const reg = ('serviceWorker' in navigator) ? await navigator.serviceWorker.getRegistration() : null;
+          if (reg && reg.showNotification) {
+            await reg.showNotification(title, { body, icon: '/icon.svg', vibrate: [220, 100, 260], tag: order.tracking_code });
+          } else {
+            new Notification(title, { body, icon: '/icon.svg' });
+          }
+        }
+      } catch (e) {}
+    }
 
     let activeTrackingCode = '';
     let currentMpLink = '';
@@ -675,7 +810,39 @@
             el.className = 'p-3 rounded-2xl border border-slate-200 bg-slate-50 text-slate-400 transition-all';
           }
         });
-        document.getElementById('stage-explanation-box').innerText = STAGE_EXPLANATIONS[o.dispatch_status] || STAGE_EXPLANATIONS.to_prepare;
+        let stageTxt = STAGE_EXPLANATIONS[o.dispatch_status] || STAGE_EXPLANATIONS.to_prepare;
+        if (o.dispatch_status === 'preparing' && Number(o.pack_total_count) > 0) {
+          stageTxt = `El equipo está armando tu paquete ahora mismo (${Number(o.pack_checked_count || 0)} de ${Number(o.pack_total_count)} unidades verificadas).`;
+        }
+        document.getElementById('stage-explanation-box').innerText = stageTxt;
+
+        // Branch Pickup Banner (at_branch)
+        const brBanner = document.getElementById('branch-pickup-banner');
+        if (brBanner) {
+          if (o.dispatch_status === 'at_branch') {
+            brBanner.classList.remove('hidden');
+            const brDet = document.getElementById('branch-pickup-detail');
+            if (brDet) {
+              brDet.innerText = `${o.branch_name ? 'Sucursal: ' + o.branch_name + ' · ' : ''}${o.shipping_tracking ? 'Guía: ' + o.shipping_tracking + ' · ' : ''}Acércate con tu DNI físico dentro de los próximos 5 días hábiles para retirar tu compra.`;
+            }
+          } else {
+            brBanner.classList.add('hidden');
+          }
+        }
+
+        // Packing Photo Proof Card
+        const pCard = document.getElementById('packing-photo-card');
+        const pImg = document.getElementById('packing-photo-img');
+        const safePackUrl = safeUrl(o.packing_photo_media_url);
+        if (pCard && pImg && o.has_packing_photo && safePackUrl) {
+          pImg.src = safePackUrl;
+          pCard.classList.remove('hidden');
+        } else if (pCard) {
+          pCard.classList.add('hidden');
+        }
+
+        syncPushButtonUI();
+        fireStageChangeNotification(o, s.name);
 
         // Carrier & Guide
         const shipBox = document.getElementById('shipping-info');
@@ -703,7 +870,7 @@
           } else {
             cBtn.classList.add('hidden');
           }
-          document.getElementById('btn-confirm-received').classList.toggle('hidden', o.dispatch_status !== 'dispatched');
+          document.getElementById('btn-confirm-received').classList.toggle('hidden', o.dispatch_status !== 'dispatched' && o.dispatch_status !== 'at_branch');
         } else {
           shipBox.classList.add('hidden');
         }
