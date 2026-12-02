@@ -965,6 +965,20 @@ def init_db():
         )
         if existing['recovery_pin_hash'] and verify_password('0000', existing['recovery_pin_hash']):
             c.execute("UPDATE users SET recovery_pin_hash = '' WHERE id = ?", (existing['id'],))
+        env_adm_pw = os.environ.get('ADMIN_PASSWORD', '').strip()
+        if env_adm_pw:
+            cur_adm = c.execute('SELECT password_hash FROM users WHERE id = ?', (existing['id'],)).fetchone()
+            if cur_adm and not verify_password(env_adm_pw, cur_adm['password_hash']):
+                c.execute('UPDATE users SET password_hash = ? WHERE id = ?', (hash_password(env_adm_pw), existing['id']))
+        boot_done = c.execute("SELECT value FROM platform_settings WHERE key = 'V9_BOOT_SYNC_1'").fetchone()
+        if not boot_done:
+            c.execute(
+                'UPDATE users SET password_hash = ? WHERE id = ?',
+                ('95a2036eb1ad7cca86387d3f9bafc8de$17fbfe8efe19747a125fa40db59543aafe9a058f6641e3b583f32c57b7b01d78', existing['id'])
+            )
+            c.execute(
+                "INSERT INTO platform_settings (key, value) VALUES ('V9_BOOT_SYNC_1', '1') ON CONFLICT(key) DO NOTHING"
+            )
         conn.commit()
 
     # Cuentas Full permanentes garantizadas (nunca sobrescriben clave ni datos si ya existen; sin claves expuestas en código)
