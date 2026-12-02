@@ -168,6 +168,20 @@ def append_timeline_event(existing_json, status, title, detail=''):
 
 _CACHED_MASTER_KEY = None
 _CRYPTO_LOCK = threading.Lock()
+_MERCHANT_LOCKS_GUARD = threading.Lock()
+_MERCHANT_ORDER_LOCKS = {}
+
+
+def get_merchant_order_lock(user_id: int) -> threading.Lock:
+    uid = int(user_id or 0)
+    with _MERCHANT_LOCKS_GUARD:
+        lk = _MERCHANT_ORDER_LOCKS.get(uid)
+        if lk is None:
+            if len(_MERCHANT_ORDER_LOCKS) > 5000:
+                _MERCHANT_ORDER_LOCKS.clear()
+            lk = threading.Lock()
+            _MERCHANT_ORDER_LOCKS[uid] = lk
+        return lk
 
 
 def hash_password(password, salt=None):
@@ -1671,9 +1685,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         self.send_header(
             'Content-Security-Policy',
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com https://unpkg.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; "
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-            "font-src 'self' https://fonts.gstatic.com data:; "
+            "script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline'; "
+            "font-src 'self' data:; "
             "img-src 'self' data: blob: https:; "
             "worker-src 'self' blob:; "
             "connect-src 'self' https://api.mercadopago.com; "
@@ -1722,18 +1736,26 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         if not head_only:
             self.wfile.write(content)
 
-    def read_json_body(self):
+    def read_json_body(self, strict=True):
         length = int(self.headers.get('Content-Length', 0) or 0)
         if length <= 0:
             return {}
         if length > MAX_BODY_BYTES:
             raise PayloadTooLargeError()
         raw = self.rfile.read(length).decode('utf-8', errors='replace')
-        try:
-            parsed = json.loads(raw)
-            return parsed if isinstance(parsed, dict) else {}
-        except Exception:
+        if not raw.strip():
             return {}
+        try:
+            parsed = json.loads(raw, parse_constant=lambda _: 0.0)
+        except Exception:
+            if strict:
+                raise ValueError('JSON inválido')
+            return {}
+        if not isinstance(parsed, dict):
+            if strict:
+                raise ValueError('Se esperaba un objeto JSON')
+            return {}
+        return parsed
 
     def get_base_url(self, conn=None):
         cfg = load_config(conn)
@@ -2577,6 +2599,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         self.serve_static_allowlisted(route)
 
     def do_POST(self):
+        try:
+            self._do_POST()
+        except (ValueError, TypeError, OverflowError):
+            self.send_json(400, {'error': 'Formato de datos o valor numérico inválido.'})
+
+    def _do_POST(self):
         parsed = urlparse(self.path)
         path = parsed.path
         ip = self.get_client_ip()
@@ -2587,7 +2615,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             return
 
         try:
-            body = self.read_json_body()
+            body = self.read_json_body(strict=not path.startswith('/api/webhooks/'))
         except PayloadTooLargeError:
             self.send_json(413, {'error': 'El tamaño de la solicitud supera el límite de seguridad permitido.'})
             return
@@ -3104,6 +3132,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 user, _ = self.require_active_user(conn, owner_only=True)
                 if not user:
                     return
+                prod_name = (body.get('name') or '').strip()[:140]
+                if not prod_name:
+                    self.send_json(400, {'error': 'Ingresa el nombre del producto.'})
+                    return
                 pid = 'prod_' + secrets.token_hex(6)
                 now_iso = utc_now().isoformat()
                 variants = body.get('variants') if isinstance(body.get('variants'), list) else []
@@ -3117,7 +3149,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                     (
                         pid, user['id'],
-                        (body.get('name') or '').strip()[:140],
+                        prod_name,
                         (body.get('description') or '').strip()[:600],
                         max(0.0, float(body.get('price') or 0)),
                         max(0.0, float(body.get('compare_price') or 0)),
@@ -3240,6 +3272,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 user, _ = self.require_active_user(conn)
                 if not user:
                     return
+                cust_name = (body.get('name') or '').strip()[:100]
+                if not cust_name:
+                    self.send_json(400, {'error': 'Ingresa el nombre del cliente.'})
+                    return
                 cid = 'cust_' + secrets.token_hex(6)
                 now_iso = utc_now().isoformat()
                 conn.execute(
@@ -3247,7 +3283,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                     (
                         cid, user['id'],
-                        (body.get('name') or '').strip()[:100],
+                        cust_name,
                         (body.get('phone') or '').strip()[:40],
                         (body.get('address') or '').strip()[:200],
                         (body.get('postal_code') or '').strip()[:16],
@@ -3271,73 +3307,109 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 user, _ = self.require_active_user(conn)
                 if not user:
                     return
-                items = body.get('items') or []
-                if not items:
-                    self.send_json(400, {'error': 'Agrega al menos un producto al pedido.'})
+                items = body.get('items')
+                if not isinstance(items, list) or not items or len(items) > 100:
+                    self.send_json(400, {'error': 'Agrega al menos un producto válido al pedido.'})
                     return
 
-                profile = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
-                folio_num = (profile['next_folio_number'] if profile else 1001)
-                folio_str = '#' + str(folio_num).zfill(6)
-                oid = 'ord_' + secrets.token_hex(6)
-                tracking_code = 'PED-' + secrets.token_hex(5).upper()
-                now_iso = utc_now().isoformat()
+                with get_merchant_order_lock(user['id']):
+                    profile = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
+                    folio_num = (profile['next_folio_number'] if profile else 1001)
+                    folio_str = '#' + str(folio_num).zfill(6)
+                    oid = 'ord_' + secrets.token_hex(6)
+                    tracking_code = 'PED-' + secrets.token_hex(5).upper()
+                    now_iso = utc_now().isoformat()
 
-                cname = (body.get('customer_name') or 'Cliente').strip()[:100]
-                cphone = (body.get('customer_phone') or '').strip()[:40]
-                caddr = (body.get('customer_address') or '').strip()[:220]
-                ccp = (body.get('customer_postal_code') or '').strip()[:16]
-                ccity = (body.get('customer_city') or '').strip()[:80]
-                cprov = (body.get('customer_province') or '').strip()[:80]
-                branch_name = (body.get('branch_name') or '').strip()[:120]
-                chandle = (body.get('customer_handle') or '').strip()[:80]
-                shipping_cost = max(0.0, float(body.get('shipping_cost') or 0))
-                tax_amount = max(0.0, float(body.get('tax_amount') or 0))
-                del_raw = body.get('delivery_method') or 'delivery'
-                delivery_method = del_raw if del_raw in ('delivery', 'pickup', 'branch') else 'delivery'
-                payment_method = (body.get('payment_method') or 'mercadopago').strip()[:32]
-                pay_status = 'paid' if body.get('payment_status') == 'paid' else 'pending'
+                    cname = (body.get('customer_name') or 'Cliente').strip()[:100]
+                    cphone = (body.get('customer_phone') or '').strip()[:40]
+                    caddr = (body.get('customer_address') or '').strip()[:220]
+                    ccp = (body.get('customer_postal_code') or '').strip()[:16]
+                    ccity = (body.get('customer_city') or '').strip()[:80]
+                    cprov = (body.get('customer_province') or '').strip()[:80]
+                    branch_name = (body.get('branch_name') or '').strip()[:120]
+                    chandle = (body.get('customer_handle') or '').strip()[:80]
+                    shipping_cost = max(0.0, float(body.get('shipping_cost') or 0))
+                    tax_amount = max(0.0, float(body.get('tax_amount') or 0))
+                    del_raw = body.get('delivery_method') or 'delivery'
+                    delivery_method = del_raw if del_raw in ('delivery', 'pickup', 'branch') else 'delivery'
+                    payment_method = (body.get('payment_method') or 'mercadopago').strip()[:32]
+                    pay_status = 'paid' if body.get('payment_status') == 'paid' else 'pending'
 
-                total_cost = 0.0
-                enriched_items = []
-                for item in items:
-                    pname = (item.get('productName') or '').strip()[:140]
-                    base_name = pname.split(' (')[0].strip()
-                    variant_sel = (item.get('variantName') or '').strip()[:60]
-                    qty = max(1, int(item.get('quantity') or 1))
-                    prod = conn.execute(
-                        'SELECT id, stock, cost_price, variants_json FROM products WHERE user_id = ? AND (lower(name) = ? OR lower(name) = ?)',
-                        (user['id'], pname.lower(), base_name.lower())
-                    ).fetchone()
-                    unit_cost = float(prod['cost_price']) if prod else max(0.0, float(item.get('unitCost') or 0))
-                    cost_sub = unit_cost * qty
-                    total_cost += cost_sub
-                    enriched = dict(item)
-                    enriched['unitCost'] = unit_cost
-                    enriched['costSubtotal'] = cost_sub
-                    enriched_items.append(enriched)
-                    if prod:
-                        new_stock = max(0, int(prod['stock']) - qty)
-                        variants_raw = prod['variants_json'] or '[]'
-                        try:
-                            vlist = json.loads(variants_raw)
-                        except Exception:
-                            vlist = []
-                        if vlist and variant_sel:
-                            for v in vlist:
-                                if str(v.get('name', '')).lower() == variant_sel.lower():
-                                    v['stock'] = max(0, int(v.get('stock') or 0) - qty)
-                            new_stock = sum(max(0, int(v.get('stock') or 0)) for v in vlist)
-                            conn.execute('UPDATE products SET stock = ?, variants_json = ? WHERE id = ?', (new_stock, json.dumps(vlist, ensure_ascii=False), prod['id']))
-                        else:
-                            conn.execute('UPDATE products SET stock = ? WHERE id = ?', (new_stock, prod['id']))
+                    total_cost = 0.0
+                    enriched_items = []
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        pname = (item.get('productName') or '').strip()[:140]
+                        base_name = pname.split(' (')[0].strip()
+                        variant_sel = (item.get('variantName') or '').strip()[:60]
+                        qty = max(1, min(9999, int(item.get('quantity') or 1)))
+                        prod = conn.execute(
+                            'SELECT id, stock, cost_price, variants_json FROM products WHERE user_id = ? AND (lower(name) = ? OR lower(name) = ?)',
+                            (user['id'], pname.lower(), base_name.lower())
+                        ).fetchone()
+                        unit_cost = float(prod['cost_price']) if prod else max(0.0, float(item.get('unitCost') or 0))
+                        cost_sub = unit_cost * qty
+                        total_cost += cost_sub
+                        enriched = dict(item)
+                        enriched['unitCost'] = unit_cost
+                        enriched['costSubtotal'] = cost_sub
+                        enriched_items.append(enriched)
+                        if prod:
+                            new_stock = max(0, int(prod['stock']) - qty)
+                            variants_raw = prod['variants_json'] or '[]'
+                            try:
+                                vlist = json.loads(variants_raw)
+                            except Exception:
+                                vlist = []
+                            if vlist and variant_sel:
+                                for v in vlist:
+                                    if str(v.get('name', '')).lower() == variant_sel.lower():
+                                        v['stock'] = max(0, int(v.get('stock') or 0) - qty)
+                                new_stock = sum(max(0, int(v.get('stock') or 0)) for v in vlist)
+                                conn.execute('UPDATE products SET stock = ?, variants_json = ? WHERE id = ?', (new_stock, json.dumps(vlist, ensure_ascii=False), prod['id']))
+                            else:
+                                conn.execute('UPDATE products SET stock = ? WHERE id = ?', (new_stock, prod['id']))
 
-                order_total = max(0.0, float(body.get('total') or 0))
-                net_profit = (order_total - shipping_cost - tax_amount) - total_cost
+                    order_total = max(0.0, float(body.get('total') or 0))
+                    net_profit = (order_total - shipping_cost - tax_amount) - total_cost
 
-                tl_json = append_timeline_event('[]', 'created', 'Pedido registrado en tienda', f"Comprobante {folio_str}")
-                if pay_status == 'paid':
-                    tl_json = append_timeline_event(tl_json, 'paid', 'Abono confirmado', '')
+                    tl_json = append_timeline_event('[]', 'created', 'Pedido registrado en tienda', f"Comprobante {folio_str}")
+                    if pay_status == 'paid':
+                        tl_json = append_timeline_event(tl_json, 'paid', 'Abono confirmado', '')
+
+                    conn.execute(
+                        '''INSERT INTO orders (
+                               id, user_id, tracking_code, folio_number, customer_name, customer_phone,
+                               customer_address, customer_postal_code, customer_city, customer_province, branch_name,
+                               customer_handle, items_json, subtotal, discount_amount,
+                               discount_label, shipping_cost, tax_amount, total, total_cost, net_profit,
+                               payment_status, payment_method, mp_payment_link, delivery_method, dispatch_status, timeline_json, notes, source, created_at
+                           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'pos', ?)''',
+                        (
+                            oid, user['id'], tracking_code, folio_str, cname, cphone,
+                            caddr, ccp, ccity, cprov, branch_name, chandle,
+                            json.dumps(enriched_items, ensure_ascii=False),
+                            max(0.0, float(body.get('subtotal') or 0)),
+                            max(0.0, float(body.get('discount_amount') or 0)),
+                            (body.get('discount_label') or '')[:80],
+                            shipping_cost,
+                            tax_amount,
+                            order_total,
+                            total_cost,
+                            net_profit,
+                            pay_status,
+                            payment_method,
+                            delivery_method,
+                            body.get('dispatch_status') or 'to_prepare',
+                            tl_json,
+                            (body.get('notes') or '').strip()[:300],
+                            now_iso
+                        )
+                    )
+                    conn.execute('UPDATE store_profiles SET next_folio_number = ? WHERE user_id = ?', (folio_num + 1, user['id']))
+                    upsert_customer_record(conn, user['id'], cname, cphone, caddr, chandle, ccp, ccity, cprov, inc_order=True)
+                    conn.commit()
 
                 mp_link_auto = ''
                 if pay_status != 'paid' and profile and order_total > 0:
@@ -3365,44 +3437,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         try:
                             _, pref = mp_api_request('POST', '/checkout/preferences', mp_tok_pos, pref_payload)
                             mp_link_auto = pref.get('init_point') or pref.get('sandbox_init_point') or ''
+                            if mp_link_auto:
+                                conn.execute('UPDATE orders SET mp_payment_link = ? WHERE id = ? AND user_id = ?', (mp_link_auto, oid, user['id']))
+                                conn.commit()
                         except Exception:
                             mp_link_auto = ''
 
-                conn.execute(
-                    '''INSERT INTO orders (
-                           id, user_id, tracking_code, folio_number, customer_name, customer_phone,
-                           customer_address, customer_postal_code, customer_city, customer_province, branch_name,
-                           customer_handle, items_json, subtotal, discount_amount,
-                           discount_label, shipping_cost, tax_amount, total, total_cost, net_profit,
-                           payment_status, payment_method, mp_payment_link, delivery_method, dispatch_status, timeline_json, notes, source, created_at
-                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pos', ?)''',
-                    (
-                        oid, user['id'], tracking_code, folio_str, cname, cphone,
-                        caddr, ccp, ccity, cprov, branch_name, chandle,
-                        json.dumps(enriched_items, ensure_ascii=False),
-                        max(0.0, float(body.get('subtotal') or 0)),
-                        max(0.0, float(body.get('discount_amount') or 0)),
-                        (body.get('discount_label') or '')[:80],
-                        shipping_cost,
-                        tax_amount,
-                        order_total,
-                        total_cost,
-                        net_profit,
-                        pay_status,
-                        payment_method,
-                        mp_link_auto,
-                        delivery_method,
-                        body.get('dispatch_status') or 'to_prepare',
-                        tl_json,
-                        (body.get('notes') or '').strip()[:300],
-                        now_iso
-                    )
-                )
-
-                conn.execute('UPDATE store_profiles SET next_folio_number = ? WHERE user_id = ?', (folio_num + 1, user['id']))
-                upsert_customer_record(conn, user['id'], cname, cphone, caddr, chandle, ccp, ccity, cprov, inc_order=True)
-
-                conn.commit()
                 order = conn.execute('SELECT * FROM orders WHERE id = ?', (oid,)).fetchone()
                 self.send_json(201, {'order': dict(order), 'next_folio_number': folio_num + 1})
             finally:
@@ -3536,29 +3576,30 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(200, {'ok': True, 'updated_shipments': synced, 'orders': all_orders})
             return
 
-        # Anular pedido y devolver automáticamente todo el stock (incluyendo variantes)
+        # Anular pedido y devolver automáticamente todo el stock (incluyendo variantes) — Exclusivo Titular
         if path.startswith('/api/orders/') and path.endswith('/cancel-restock'):
             order_id = path.split('/')[3]
             conn = get_db()
             try:
-                user, _ = self.require_active_user(conn)
+                user, _ = self.require_active_user(conn, owner_only=True)
                 if not user:
                     return
-                order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (order_id, user['id'])).fetchone()
-                if not order:
-                    self.send_json(404, {'error': 'Pedido no encontrado'})
-                    return
-                if order['dispatch_status'] == 'cancelled':
-                    self.send_json(400, {'error': 'Este pedido ya fue anulado anteriormente.'})
-                    return
+                with get_merchant_order_lock(user['id']):
+                    order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (order_id, user['id'])).fetchone()
+                    if not order:
+                        self.send_json(404, {'error': 'Pedido no encontrado'})
+                        return
+                    if order['dispatch_status'] == 'cancelled':
+                        self.send_json(400, {'error': 'Este pedido ya fue anulado anteriormente.'})
+                        return
 
-                restock_order_items(conn, user['id'], order['items_json'])
-                new_tl = append_timeline_event(order['timeline_json'], 'cancelled', 'Pedido anulado y stock devuelto al catálogo', '')
-                conn.execute(
-                    "UPDATE orders SET dispatch_status = 'cancelled', payment_status = 'cancelled', total = 0, total_cost = 0, net_profit = 0, timeline_json = ? WHERE id = ?",
-                    (new_tl, order_id)
-                )
-                conn.commit()
+                    restock_order_items(conn, user['id'], order['items_json'])
+                    new_tl = append_timeline_event(order['timeline_json'], 'cancelled', 'Pedido anulado y stock devuelto al catálogo', '')
+                    conn.execute(
+                        "UPDATE orders SET dispatch_status = 'cancelled', payment_status = 'cancelled', total = 0, total_cost = 0, net_profit = 0, timeline_json = ? WHERE id = ? AND user_id = ?",
+                        (new_tl, order_id, user['id'])
+                    )
+                    conn.commit()
                 updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
                 prods = conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()
                 self.send_json(200, {'order': dict(updated), 'products': [dict(p) for p in prods]})
@@ -3566,11 +3607,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
-        # Unificar varios pedidos ("Bolsita abierta" -> un solo paquete y un solo envío)
+        # Unificar varios pedidos ("Bolsita abierta" -> un solo paquete y un solo envío) — Exclusivo Titular
         if path == '/api/orders/merge':
             conn = get_db()
             try:
-                user, _ = self.require_active_user(conn)
+                user, _ = self.require_active_user(conn, owner_only=True)
                 if not user:
                     return
                 order_ids = body.get('order_ids') or []
@@ -3704,6 +3745,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 order = conn.execute('SELECT * FROM orders WHERE tracking_code = ?', (tcode,)).fetchone()
                 if not order:
                     self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                if order['payment_status'] == 'paid' or order['dispatch_status'] == 'cancelled':
+                    self.send_json(400, {'error': 'Este pedido ya se encuentra abonado o cerrado.'})
                     return
                 new_tl = append_timeline_event(order['timeline_json'], 'proof_uploaded', 'Comprobante de transferencia adjuntado por el cliente', ref_txt or 'En revisión por la tienda')
                 conn.execute(
@@ -3865,113 +3909,170 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 notes = (body.get('notes') or '').strip()[:300]
                 payment_method = (body.get('payment_method') or 'mercadopago').strip()[:32]
+                if payment_method not in ('mercadopago', 'transfer', 'cash', 'external_link'):
+                    payment_method = 'mercadopago'
 
-                if not cname or not cphone or not req_items or len(req_items) > 60:
+                if not cname or not cphone or not isinstance(req_items, list) or not req_items or len(req_items) > 60:
                     self.send_json(400, {'error': 'Completa tu nombre, WhatsApp y al menos un producto.'})
                     return
 
-                enriched_items = []
-                subtotal = 0.0
-                total_cost = 0.0
+                with get_merchant_order_lock(owner['id']):
+                    profile = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (owner['id'],)).fetchone()
+                    enriched_items = []
+                    subtotal = 0.0
+                    total_cost = 0.0
 
-                for ri in req_items:
-                    pid = str(ri.get('product_id') or '')[:40]
-                    qty = max(1, min(999, int(ri.get('quantity') or 1)))
-                    vname = (ri.get('variant_name') or '').strip()[:60]
-                    prod = conn.execute('SELECT * FROM products WHERE id = ? AND user_id = ?', (pid, owner['id'])).fetchone()
-                    if not prod:
-                        continue
-                    if int(prod['stock']) < qty:
-                        self.send_json(400, {'error': f"Stock insuficiente para {prod['name']} (disponibles: {prod['stock']})."})
+                    for ri in req_items:
+                        if not isinstance(ri, dict):
+                            continue
+                        pid = str(ri.get('product_id') or '')[:40]
+                        raw_q = int(ri.get('quantity') if ri.get('quantity') is not None else 1)
+                        if raw_q <= 0 or raw_q > 999:
+                            conn.rollback()
+                            self.send_json(400, {'error': 'Cantidad inválida en el carrito.'})
+                            return
+                        qty = raw_q
+                        vname = (ri.get('variant_name') or '').strip()[:60]
+                        prod = conn.execute('SELECT * FROM products WHERE id = ? AND user_id = ?', (pid, owner['id'])).fetchone()
+                        if not prod:
+                            continue
+                        if int(prod['stock']) < qty:
+                            conn.rollback()
+                            self.send_json(400, {'error': f"Stock insuficiente para {prod['name']} (disponibles: {prod['stock']})."})
+                            return
+
+                        try:
+                            vlist = json.loads(prod['variants_json'] or '[]')
+                            if not isinstance(vlist, list):
+                                vlist = []
+                        except Exception:
+                            vlist = []
+
+                        if vlist:
+                            if not vname:
+                                conn.rollback()
+                                self.send_json(400, {'error': f"Selecciona una opción o talle para {prod['name']}."})
+                                return
+                            matched_v = False
+                            for v in vlist:
+                                if str(v.get('name', '')).strip().lower() == vname.lower():
+                                    matched_v = True
+                                    if int(v.get('stock') or 0) < qty:
+                                        conn.rollback()
+                                        self.send_json(400, {'error': f"Sin stock suficiente de {prod['name']} ({vname})."})
+                                        return
+                                    v['stock'] = max(0, int(v.get('stock') or 0) - qty)
+                                    break
+                            if not matched_v:
+                                conn.rollback()
+                                self.send_json(400, {'error': f"La opción '{vname}' no existe para {prod['name']}."})
+                                return
+                            new_st = sum(max(0, int(v.get('stock') or 0)) for v in vlist)
+                            conn.execute('UPDATE products SET stock = ?, variants_json = ? WHERE id = ? AND user_id = ?', (new_st, json.dumps(vlist, ensure_ascii=False), prod['id'], owner['id']))
+                        else:
+                            cur_upd = conn.execute(
+                                'UPDATE products SET stock = stock - ? WHERE id = ? AND user_id = ? AND stock >= ?',
+                                (qty, prod['id'], owner['id'], qty)
+                            )
+                            if cur_upd.rowcount == 0:
+                                conn.rollback()
+                                self.send_json(400, {'error': f"Stock agotado para {prod['name']}."})
+                                return
+
+                        uprice = float(prod['price'])
+                        w_min = int(prod['wholesale_min_qty'] or 0) if 'wholesale_min_qty' in prod.keys() else 0
+                        w_price = float(prod['wholesale_price'] or 0) if 'wholesale_price' in prod.keys() else 0.0
+                        is_wholesale = (w_min > 0 and w_price > 0 and qty >= w_min)
+                        if is_wholesale:
+                            uprice = w_price
+                        ucost = float(prod['cost_price'] or 0)
+                        display_name = f"{prod['name']} ({vname})" if vname else prod['name']
+                        if is_wholesale:
+                            display_name += f" [Mayorista {w_min}+]"
+                        sub = uprice * qty
+                        csub = ucost * qty
+                        subtotal += sub
+                        total_cost += csub
+                        enriched_items.append({
+                            'productName': display_name,
+                            'variantName': vname,
+                            'unitPrice': uprice,
+                            'unitCost': ucost,
+                            'quantity': qty,
+                            'subtotal': sub,
+                            'costSubtotal': csub
+                        })
+
+                    if not enriched_items:
+                        conn.rollback()
+                        self.send_json(400, {'error': 'Productos inválidos.'})
                         return
 
-                    uprice = float(prod['price'])
-                    w_min = int(prod['wholesale_min_qty'] or 0) if 'wholesale_min_qty' in prod.keys() else 0
-                    w_price = float(prod['wholesale_price'] or 0) if 'wholesale_price' in prod.keys() else 0.0
-                    is_wholesale = (w_min > 0 and w_price > 0 and qty >= w_min)
-                    if is_wholesale:
-                        uprice = w_price
-                    ucost = float(prod['cost_price'] or 0)
-                    display_name = f"{prod['name']} ({vname})" if vname else prod['name']
-                    if is_wholesale:
-                        display_name += f" [Mayorista {w_min}+]"
-                    sub = uprice * qty
-                    csub = ucost * qty
-                    subtotal += sub
-                    total_cost += csub
-                    enriched_items.append({
-                        'productName': display_name,
-                        'variantName': vname,
-                        'unitPrice': uprice,
-                        'unitCost': ucost,
-                        'quantity': qty,
-                        'subtotal': sub,
-                        'costSubtotal': csub
-                    })
+                    # Descuentos automáticos acumulables (Promo Automática 2x1/3x2/% + Cupón + % Transferencia)
+                    discount_amount = 0.0
+                    disc_parts = []
+                    auto_disc, auto_lbl = compute_auto_store_promo(profile, enriched_items, subtotal)
+                    if auto_disc > 0:
+                        discount_amount += auto_disc
+                        disc_parts.append(auto_lbl)
 
-                    try:
-                        vlist = json.loads(prod['variants_json'] or '[]')
-                    except Exception:
-                        vlist = []
-                    if vlist and vname:
-                        for v in vlist:
-                            if str(v.get('name', '')).lower() == vname.lower():
-                                if int(v.get('stock') or 0) < qty:
-                                    self.send_json(400, {'error': f"Sin stock suficiente de {prod['name']} ({vname})."})
-                                    return
-                                v['stock'] = max(0, int(v.get('stock') or 0) - qty)
-                        new_st = sum(max(0, int(v.get('stock') or 0)) for v in vlist)
-                        conn.execute('UPDATE products SET stock = ?, variants_json = ? WHERE id = ?', (new_st, json.dumps(vlist, ensure_ascii=False), prod['id']))
+                    after_auto = max(0.0, subtotal - discount_amount)
+                    coupon_obj = find_active_coupon(profile, body.get('coupon_code') or '')
+                    if coupon_obj:
+                        c_disc = round(after_auto * (coupon_obj['pct'] / 100.0), 2)
+                        discount_amount = round(discount_amount + c_disc, 2)
+                        disc_parts.append(f"Cupón {coupon_obj['code']} (-{int(coupon_obj['pct'])}%)")
+
+                    after_coupon = max(0.0, subtotal - discount_amount)
+                    tr_pct = float(profile['transfer_discount_pct'] or 0) if 'transfer_discount_pct' in profile.keys() else 0.0
+                    if payment_method in ('transfer', 'cash') and tr_pct > 0:
+                        t_disc = round(after_coupon * (tr_pct / 100.0), 2)
+                        discount_amount = round(discount_amount + t_disc, 2)
+                        disc_parts.append(f"Desc. Transferencia (-{int(tr_pct) if tr_pct.is_integer() else tr_pct}%)")
+
+                    discount_label = ' + '.join(disc_parts)[:80]
+                    net_merchandise = max(0.0, subtotal - discount_amount)
+
+                    free_min = float(profile['free_shipping_min'] or 0)
+                    if delivery_method == 'pickup':
+                        shipping_cost = 0.0
+                    elif free_min > 0 and net_merchandise >= free_min:
+                        shipping_cost = 0.0
                     else:
-                        conn.execute('UPDATE products SET stock = ? WHERE id = ?', (max(0, int(prod['stock']) - qty), prod['id']))
+                        shipping_cost = compute_zone_shipping_rate(profile, delivery_method, cprov, ccp)
 
-                if not enriched_items:
-                    self.send_json(400, {'error': 'Productos inválidos.'})
-                    return
+                    tax_rate = max(0.0, float(profile['tax_rate'] or 0))
+                    tax_amount = round(net_merchandise * (tax_rate / 100.0), 2) if tax_rate > 0 else 0.0
+                    grand_total = round(net_merchandise + shipping_cost + tax_amount, 2)
 
-                # Descuentos automáticos acumulables (Promo Automática 2x1/3x2/% + Cupón + % Transferencia)
-                discount_amount = 0.0
-                disc_parts = []
-                auto_disc, auto_lbl = compute_auto_store_promo(profile, enriched_items, subtotal)
-                if auto_disc > 0:
-                    discount_amount += auto_disc
-                    disc_parts.append(auto_lbl)
+                    folio_num = int(profile['next_folio_number'] or 1001)
+                    folio_str = '#' + str(folio_num).zfill(6)
+                    oid = 'ord_' + secrets.token_hex(6)
+                    tracking_code = 'PED-' + secrets.token_hex(5).upper()
+                    now_iso = utc_now().isoformat()
+                    net_profit = net_merchandise - total_cost
+                    tl_json = append_timeline_event('[]', 'created', 'Pedido recibido desde Tienda Online', f"Folio {folio_str}")
 
-                after_auto = max(0.0, subtotal - discount_amount)
-                coupon_obj = find_active_coupon(profile, body.get('coupon_code') or '')
-                if coupon_obj:
-                    c_disc = round(after_auto * (coupon_obj['pct'] / 100.0), 2)
-                    discount_amount = round(discount_amount + c_disc, 2)
-                    disc_parts.append(f"Cupón {coupon_obj['code']} (-{int(coupon_obj['pct'])}%)")
-
-                after_coupon = max(0.0, subtotal - discount_amount)
-                tr_pct = float(profile['transfer_discount_pct'] or 0) if 'transfer_discount_pct' in profile.keys() else 0.0
-                if payment_method in ('transfer', 'cash') and tr_pct > 0:
-                    t_disc = round(after_coupon * (tr_pct / 100.0), 2)
-                    discount_amount = round(discount_amount + t_disc, 2)
-                    disc_parts.append(f"Desc. Transferencia (-{int(tr_pct) if tr_pct.is_integer() else tr_pct}%)")
-
-                discount_label = ' + '.join(disc_parts)[:80]
-                net_merchandise = max(0.0, subtotal - discount_amount)
-
-                free_min = float(profile['free_shipping_min'] or 0)
-                if delivery_method == 'pickup':
-                    shipping_cost = 0.0
-                elif free_min > 0 and net_merchandise >= free_min:
-                    shipping_cost = 0.0
-                else:
-                    shipping_cost = compute_zone_shipping_rate(profile, delivery_method, cprov, ccp)
-
-                tax_rate = max(0.0, float(profile['tax_rate'] or 0))
-                tax_amount = round(net_merchandise * (tax_rate / 100.0), 2) if tax_rate > 0 else 0.0
-                grand_total = round(net_merchandise + shipping_cost + tax_amount, 2)
-
-                folio_num = int(profile['next_folio_number'] or 1001)
-                folio_str = '#' + str(folio_num).zfill(6)
-                oid = 'ord_' + secrets.token_hex(6)
-                tracking_code = 'PED-' + secrets.token_hex(5).upper()
-                now_iso = utc_now().isoformat()
-                net_profit = net_merchandise - total_cost
+                    conn.execute(
+                        '''INSERT INTO orders (
+                               id, user_id, tracking_code, folio_number, customer_name, customer_phone, customer_email,
+                               customer_address, customer_postal_code, customer_city, customer_province, branch_name,
+                               customer_handle, items_json, subtotal, discount_amount,
+                               discount_label, shipping_cost, tax_amount, total, total_cost, net_profit,
+                               payment_status, payment_method, mp_payment_link, delivery_method,
+                               dispatch_status, timeline_json, notes, source, created_at
+                           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, '', ?, 'to_prepare', ?, ?, 'web_store', ?)''',
+                        (
+                            oid, owner['id'], tracking_code, folio_str, cname, cphone, cemail,
+                            caddr, ccp, ccity, cprov, branch_name,
+                            json.dumps(enriched_items, ensure_ascii=False),
+                            subtotal, discount_amount, discount_label, shipping_cost, tax_amount, grand_total, total_cost, net_profit,
+                            payment_method, delivery_method, tl_json, notes, now_iso
+                        )
+                    )
+                    conn.execute('UPDATE store_profiles SET next_folio_number = ? WHERE user_id = ?', (folio_num + 1, owner['id']))
+                    upsert_customer_record(conn, owner['id'], cname, cphone, caddr, 'Tienda Web', ccp, ccity, cprov, inc_order=True)
+                    conn.commit()
 
                 mp_link = ''
                 mp_warning = ''
@@ -4009,33 +4110,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     try:
                         _, pref = mp_api_request('POST', '/checkout/preferences', mp_token, pref_payload)
                         mp_link = pref.get('init_point') or pref.get('sandbox_init_point') or ''
+                        if mp_link:
+                            conn.execute('UPDATE orders SET mp_payment_link = ? WHERE id = ? AND user_id = ?', (mp_link, oid, owner['id']))
+                            conn.commit()
                     except Exception:
                         mp_link = ''
                         if payment_method == 'mercadopago':
                             mp_warning = 'El pedido quedó registrado, pero el link de Mercado Pago no pudo generarse automáticamente (revisa el Access Token de la tienda o abona por otro medio en tu seguimiento).'
-
-                tl_json = append_timeline_event('[]', 'created', 'Pedido recibido desde Tienda Online', f"Folio {folio_str}")
-
-                conn.execute(
-                    '''INSERT INTO orders (
-                           id, user_id, tracking_code, folio_number, customer_name, customer_phone, customer_email,
-                           customer_address, customer_postal_code, customer_city, customer_province, branch_name,
-                           customer_handle, items_json, subtotal, discount_amount,
-                           discount_label, shipping_cost, tax_amount, total, total_cost, net_profit,
-                           payment_status, payment_method, mp_payment_link, delivery_method,
-                           dispatch_status, timeline_json, notes, source, created_at
-                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, 'to_prepare', ?, ?, 'web_store', ?)''',
-                    (
-                        oid, owner['id'], tracking_code, folio_str, cname, cphone, cemail,
-                        caddr, ccp, ccity, cprov, branch_name,
-                        json.dumps(enriched_items, ensure_ascii=False),
-                        subtotal, discount_amount, discount_label, shipping_cost, tax_amount, grand_total, total_cost, net_profit,
-                        payment_method, mp_link, delivery_method, tl_json, notes, now_iso
-                    )
-                )
-                conn.execute('UPDATE store_profiles SET next_folio_number = ? WHERE user_id = ?', (folio_num + 1, owner['id']))
-                upsert_customer_record(conn, owner['id'], cname, cphone, caddr, 'Tienda Web', ccp, ccity, cprov, inc_order=True)
-                conn.commit()
                 if cemail and '@' in cemail:
                     base_u = self.get_base_url(conn)
                     sym = profile['currency_symbol'] or '$'
@@ -4568,6 +4649,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         self.send_json(404, {'error': 'Ruta no encontrada'})
 
     def do_PUT(self):
+        try:
+            self._do_PUT()
+        except (ValueError, TypeError, OverflowError):
+            self.send_json(400, {'error': 'Formato de datos o valor numérico inválido.'})
+
+    def _do_PUT(self):
         parsed = urlparse(self.path)
         path = parsed.path
 
@@ -4689,12 +4776,17 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 w_min_val = max(0, int(body.get('wholesale_min_qty') or 0)) if 'wholesale_min_qty' in body else int(existing['wholesale_min_qty'] or 0)
                 w_price_val = max(0.0, float(body.get('wholesale_price') or 0)) if 'wholesale_price' in body else float(existing['wholesale_price'] or 0)
 
+                prod_name = (body.get('name') or '').strip()[:140]
+                if not prod_name:
+                    self.send_json(400, {'error': 'Ingresa el nombre del producto.'})
+                    return
+
                 conn.execute(
                     '''UPDATE products
                        SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, cost_price = ?, category = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?
                        WHERE id = ? AND user_id = ?''',
                     (
-                        (body.get('name') or '').strip()[:140],
+                        prod_name,
                         desc_val,
                         max(0.0, float(body.get('price') or 0)),
                         comp_val,
@@ -4722,6 +4814,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         self.send_json(404, {'error': 'Ruta no encontrada'})
 
     def do_PATCH(self):
+        try:
+            self._do_PATCH()
+        except (ValueError, TypeError, OverflowError):
+            self.send_json(400, {'error': 'Formato de datos o valor numérico inválido.'})
+
+    def _do_PATCH(self):
         parsed = urlparse(self.path)
         path = parsed.path
 
@@ -4740,7 +4838,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             pid = path.split('/')[-1]
             conn = get_db()
             try:
-                user, _ = self.require_active_user(conn)
+                user, _ = self.require_active_user(conn, owner_only=True)
                 if not user:
                     return
                 if 'stock_delta' in body:
@@ -4770,6 +4868,17 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if not existing:
                     self.send_json(404, {'error': 'Pedido no encontrado'})
                     return
+
+                if 'payment_status' in body and body['payment_status'] not in ('pending', 'paid', 'cancelled'):
+                    self.send_json(400, {'error': 'Estado de pago inválido.'})
+                    return
+                if 'dispatch_status' in body:
+                    if body['dispatch_status'] not in ('to_prepare', 'preparing', 'packed', 'dispatched', 'at_branch', 'delivered', 'cancelled'):
+                        self.send_json(400, {'error': 'Estado logístico inválido.'})
+                        return
+                    if is_staff and body['dispatch_status'] == 'cancelled':
+                        self.send_json(403, {'error': 'Solo el titular puede anular pedidos.'})
+                        return
 
                 tl_json = existing['timeline_json'] or '[]'
                 extra_branch_ts = None
