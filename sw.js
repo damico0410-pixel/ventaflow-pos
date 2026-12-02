@@ -1,7 +1,8 @@
-const CACHE_NAME = 'ventaflow-pos-v9';
+const CACHE_NAME = 'ventaflow-pos-v10';
 const STATIC_PRECACHE = [
   '/',
   '/styles.css',
+  '/lucide.min.js',
   '/manifest.json',
   '/icon.svg'
 ];

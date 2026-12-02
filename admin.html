@@ -5,17 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>VentaFlow Control SaaS — Panel de Suscripciones y Registrados</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script src="https://unpkg.com/lucide@latest"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="/lucide.min.js?v=10"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; }
     html, body {
       overflow-x: hidden;
       max-width: 100%;
-      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-      background: #F1F5F9;
-      color: #0F172A;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #F8FAFC;
+      color: #09090B;
       min-height: 100vh;
     }
     input, select, textarea { font-size: 16px; }
@@ -23,40 +21,42 @@
       input, select, textarea { font-size: 14px; }
     }
   </style>
-<link rel="stylesheet" href="/styles.css?v=9">
+  <link rel="stylesheet" href="/styles.css?v=10">
 </head>
-<body class="flex flex-col min-h-screen">
+<body class="flex flex-col min-h-screen bg-[#F8FAFC] text-slate-950">
 
   <!-- TOAST -->
-  <div id="ctrl-toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs sm:text-sm font-bold shadow-2xl flex items-center gap-2 pointer-events-none transition-all duration-300 opacity-0 -translate-y-8">
+  <div id="ctrl-toast" class="fixed top-4 left-1/2 -translate-x-1/2 z-[80] px-4 py-2.5 rounded-full bg-slate-950 text-white text-xs sm:text-sm font-semibold shadow-2xl flex items-center gap-2 pointer-events-none transition-all duration-300 opacity-0 -translate-y-8">
     <span id="ctrl-toast-msg">Listo</span>
   </div>
 
   <!-- ================= ADMIN LOGIN VIEW ================= -->
   <div id="ctrl-login-view" class="hidden flex-1 flex items-center justify-center p-4">
-    <div class="w-full max-w-md mx-auto bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-200 space-y-5">
-      <div class="flex items-center gap-3">
-        <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-slate-900 to-violet-800 text-white flex items-center justify-center text-2xl shadow-md">👑</div>
+    <div class="w-full max-w-md mx-auto bg-white rounded-3xl p-7 sm:p-8 shadow-xl border border-slate-200/90 space-y-5">
+      <div class="flex items-center gap-3.5">
+        <div class="w-12 h-12 rounded-2xl bg-slate-950 text-white flex items-center justify-center shadow-md shrink-0">
+          <i data-lucide="shield-check" class="w-6 h-6"></i>
+        </div>
         <div>
-          <span class="text-[10px] font-extrabold uppercase tracking-widest text-violet-700 bg-violet-50 px-2.5 py-0.5 rounded-full">App Externa Exclusiva</span>
-          <h1 class="font-extrabold text-xl text-slate-900 mt-0.5">Control Central SaaS</h1>
+          <span class="text-[10px] font-bold uppercase tracking-widest text-violet-700 bg-violet-50 border border-violet-200/70 px-2.5 py-0.5 rounded-full">Consola de Plataforma</span>
+          <h1 class="font-extrabold text-xl text-slate-950 mt-1 tracking-tight">VentaFlow Control SaaS</h1>
         </div>
       </div>
       <p class="text-xs sm:text-sm text-slate-500 leading-relaxed">
-        Monitorea en tiempo real quiénes se registran en tu plataforma, quiénes abonaron su plan, quiénes están en prueba sin abonar y gestiona cuentas Full.
+        Audita comercios registrados, verifica abonos en tiempo real, crea cuentas Full y administra respaldos globales.
       </p>
 
       <form onsubmit="submitAdminLogin(event)" class="space-y-3.5">
         <div>
-          <label class="text-xs font-bold text-slate-700 block mb-1">Correo de Administrador *</label>
-          <input type="email" id="adm-login-email" required placeholder="admin@tudominio.com" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-semibold focus:outline-none focus:border-violet-600">
+          <label class="text-xs font-semibold text-slate-700 block mb-1">Correo de Administrador *</label>
+          <input type="email" id="adm-login-email" required placeholder="admin@tudominio.com" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-medium focus:outline-none focus:border-slate-900">
         </div>
         <div>
-          <label class="text-xs font-bold text-slate-700 block mb-1">Contraseña *</label>
-          <input type="password" id="adm-login-pw" required placeholder="••••••••" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-violet-600">
+          <label class="text-xs font-semibold text-slate-700 block mb-1">Contraseña *</label>
+          <input type="password" id="adm-login-pw" required placeholder="••••••••" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900">
         </div>
-        <div id="adm-login-err" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold"></div>
-        <button type="submit" class="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-2xl shadow-lg text-sm transition-all">
+        <div id="adm-login-err" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"></div>
+        <button type="submit" class="w-full py-3.5 bg-slate-950 hover:bg-slate-800 text-white font-bold rounded-xl shadow-md text-sm transition-all">
           Ingresar al Centro de Control →
         </button>
       </form>
@@ -70,7 +70,7 @@
     <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-lg border-b border-white/10">
       <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
-          <div class="w-10 h-10 rounded-2xl bg-gradient-to-tr from-violet-600 to-fuchsia-500 flex items-center justify-center text-lg shadow shrink-0">👑</div>
+          <div class="w-10 h-10 rounded-xl bg-violet-600 text-white flex items-center justify-center shadow shrink-0"><i data-lucide="shield-check" class="w-5 h-5"></i></div>
           <div class="min-w-0">
             <div class="flex items-center gap-2">
               <h1 class="font-extrabold text-sm sm:text-base truncate">VentaFlow Control SaaS</h1>

@@ -58,6 +58,7 @@ def detect_db_provider() -> str:
 # Lista blanca estricta de archivos estáticos públicos
 PUBLIC_STATIC_FILES = {
     '/styles.css': 'text/css; charset=utf-8',
+    '/lucide.min.js': 'application/javascript; charset=utf-8',
     '/index.html': 'text/html; charset=utf-8',
     '/tienda.html': 'text/html; charset=utf-8',
     '/seguimiento.html': 'text/html; charset=utf-8',
@@ -1483,7 +1484,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 trial_days = int(cfg.get('TRIAL_DAYS') or DEFAULT_TRIAL_DAYS)
                 self.send_json(200, {
                     'ok': True,
-                    'version': '9.0-fortress',
+                    'version': '10.0-enterprise',
                     'database': 'postgresql' if IS_POSTGRES else 'sqlite',
                     'db_provider': detect_db_provider(),
                     'mp_platform_configured': bool(cfg.get('PLATFORM_MP_ACCESS_TOKEN') or cfg.get('PLATFORM_MP_PAY_LINK')),
