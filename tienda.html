@@ -355,6 +355,11 @@
             </div>
           </div>
 
+          <div>
+            <label class="text-xs font-semibold text-slate-600 block mb-1">Correo electrónico (opcional, para recibir tu comprobante)</label>
+            <input type="email" id="co-email" maxlength="120" placeholder="Ej: valentina@correo.com" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
+          </div>
+
           <div id="co-address-wrap" class="space-y-3">
             <div id="co-street-box">
               <label class="text-xs font-semibold text-slate-600 block mb-1">Calle, Altura, Piso y Departamento *</label>
@@ -369,7 +374,8 @@
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="text-xs font-semibold text-slate-600 block mb-1">Código Postal *</label>
-                <input type="text" id="co-cp" maxlength="12" placeholder="Ej: 1425" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-mono font-bold focus:outline-none focus:border-slate-500">
+                <input type="text" id="co-cp" oninput="onPostalCodeInput(this.value)" maxlength="12" placeholder="Ej: 1425 o 8400" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-mono font-bold focus:outline-none focus:border-slate-500">
+                <p id="co-cp-zone-hint" class="hidden text-[11px] font-semibold text-violet-700 mt-1"></p>
               </div>
               <div>
                 <label class="text-xs font-semibold text-slate-600 block mb-1">Localidad / Ciudad *</label>
@@ -603,6 +609,7 @@
         const saved = JSON.parse(localStorage.getItem('vf_buyer_profile_v5') || '{}');
         if (saved.name) document.getElementById('co-name').value = saved.name;
         if (saved.phone) document.getElementById('co-phone').value = saved.phone;
+        if (saved.email && document.getElementById('co-email')) document.getElementById('co-email').value = saved.email;
         if (saved.address) document.getElementById('co-address').value = saved.address;
         if (saved.cp) document.getElementById('co-cp').value = saved.cp;
         if (saved.city) document.getElementById('co-city').value = saved.city;
@@ -868,7 +875,10 @@
       }
 
       box.innerHTML = filtered.map(p => {
-        const out = Number(p.stock) <= 0;
+        const stNum = Number(p.stock || 0);
+        const out = stNum <= 0;
+        const lowLimit = Math.max(3, Number(p.min_stock || 3));
+        const isLow = !out && stNum <= lowLimit;
         const availVars = Array.isArray(p.variants) ? p.variants.filter(v => Number(v.stock) > 0) : [];
         const hasVariants = Array.isArray(p.variants) && p.variants.length > 0;
         const comp = Number(p.compare_price || 0);
@@ -876,6 +886,7 @@
         const hasSale = comp > price && price > 0;
         const pctOff = hasSale ? Math.round(((comp - price) / comp) * 100) : 0;
         const safeId = esc(p.id);
+        const imgSrc = p.media_url || p.image_url || '';
 
         // Quantity already in cart (for simple non-variant items)
         const inCartItem = !hasVariants ? cart.find(i => i.product_id === p.id) : null;
@@ -884,13 +895,14 @@
           <article class="bg-white rounded-2xl border border-slate-200/80 hover:border-slate-300 shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col overflow-hidden group">
             <!-- Clickable Image Area -->
             <div onclick="openProductDetailModal('${safeId}')" class="relative aspect-square bg-slate-100/80 overflow-hidden cursor-pointer flex items-center justify-center">
-              ${p.image_url
-                ? `<img src="${esc(p.image_url)}" alt="${esc(p.name)}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">`
+              ${imgSrc
+                ? `<img src="${esc(imgSrc)}" alt="${esc(p.name)}" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">`
                 : `<div class="flex flex-col items-center justify-center gap-2 text-slate-300 p-4 text-center">
                      <svg class="w-10 h-10" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007Z"/></svg>
                      <span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">${esc(p.category || 'Producto')}</span>
                    </div>`}
               ${hasSale ? `<span class="absolute top-2.5 left-2.5 bg-rose-600 text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full shadow-sm">-${pctOff}%</span>` : ''}
+              ${isLow ? `<span class="absolute top-2.5 right-2.5 bg-amber-500 text-slate-950 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow-sm">${stNum === 1 ? '¡Última unidad!' : `¡Últimas ${stNum}!`}</span>` : ''}
               ${out ? `<span class="absolute inset-0 bg-slate-950/45 backdrop-blur-[1px] flex items-center justify-center"><span class="bg-white text-slate-950 font-bold text-[11px] tracking-wider px-3 py-1 rounded-full shadow">AGOTADO</span></span>` : ''}
             </div>
 
@@ -900,6 +912,7 @@
                 <span class="text-[10px] uppercase tracking-widest font-semibold text-slate-400 block truncate">${esc(p.category || 'General')}</span>
                 <h3 class="font-bold text-sm sm:text-[15px] text-slate-950 leading-snug line-clamp-2 group-hover:text-violet-700 transition-colors">${esc(p.name)}</h3>
                 ${p.description ? `<p class="text-xs text-slate-500 line-clamp-1">${esc(p.description)}</p>` : ''}
+                ${hasVariants && availVars.length ? `<div class="flex flex-wrap gap-1 pt-1">${availVars.slice(0, 4).map(v => `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">${esc(v.name)}</span>`).join('')}</div>` : ''}
               </div>
 
               <div class="space-y-2.5 pt-1">
@@ -944,7 +957,7 @@
       const img = document.getElementById('pdm-img');
       const ph = document.getElementById('pdm-placeholder');
       const thumbsBox = document.getElementById('pdm-thumbs');
-      const allPhotos = [p.image_url, ...(Array.isArray(p.gallery) ? p.gallery : [])].filter(Boolean);
+      const allPhotos = [(p.media_url || p.image_url), ...(Array.isArray(p.gallery) ? p.gallery : [])].filter(Boolean);
       if (allPhotos.length) {
         img.src = allPhotos[0];
         img.classList.remove('hidden');
@@ -986,9 +999,6 @@
       }
 
       const out = Number(p.stock) <= 0;
-      const stEl = document.getElementById('pdm-stock');
-      stEl.innerText = out ? '🔴 Producto temporalmente agotado' : `🟢 Stock disponible (${p.stock} unid.)`;
-      stEl.className = out ? 'text-xs font-bold text-rose-600' : 'text-xs font-bold text-emerald-700';
       document.getElementById('pdm-desc').innerText = p.description || 'Producto oficial con disponibilidad inmediata y envío con seguimiento en vivo.';
 
       const vWrap = document.getElementById('pdm-variants-wrap');
@@ -998,6 +1008,7 @@
       } else {
         vWrap.classList.add('hidden');
       }
+      updateDetailVariantStockLabel();
 
       document.getElementById('pdm-qty').innerText = '1';
       const addBtn = document.getElementById('pdm-add-btn');
@@ -1027,12 +1038,37 @@
       }).join('');
     }
 
+    function updateDetailVariantStockLabel() {
+      if (!detailProduct) return;
+      const stEl = document.getElementById('pdm-stock');
+      const vObj = detailVariant && Array.isArray(detailProduct.variants)
+        ? detailProduct.variants.find(v => v.name === detailVariant)
+        : null;
+      const stVal = vObj ? Number(vObj.stock || 0) : Number(detailProduct.stock || 0);
+      const lowLim = Math.max(3, Number(detailProduct.min_stock || 3));
+      if (stVal <= 0) {
+        stEl.innerText = 'Producto temporalmente agotado';
+        stEl.className = 'text-xs font-bold text-rose-600';
+      } else if (stVal <= lowLim) {
+        stEl.innerText = vObj
+          ? `¡Últimas ${stVal} unid. en ${vObj.name}!`
+          : (stVal === 1 ? '¡Última unidad disponible!' : `¡Últimas ${stVal} unidades disponibles!`);
+        stEl.className = 'text-xs font-bold text-amber-700';
+      } else {
+        stEl.innerText = vObj
+          ? `Stock disponible en ${vObj.name} (${stVal} unid.)`
+          : `Stock disponible (${stVal} unid.)`;
+        stEl.className = 'text-xs font-bold text-emerald-700';
+      }
+    }
+
     function selectDetailVariant(idx) {
       if (!detailProduct || !detailProduct.variants[idx]) return;
       detailVariant = detailProduct.variants[idx].name;
       detailQty = 1;
       document.getElementById('pdm-qty').innerText = '1';
       renderDetailVariantPills();
+      updateDetailVariantStockLabel();
       syncPdmAddButtonPrice();
     }
 
@@ -1141,25 +1177,69 @@
         .replace(/[^a-z0-9]+/g, ' ').trim();
     }
 
+    function extractArCpNumber(raw) {
+      const m = String(raw || '').match(/(\d{4})/);
+      return m ? parseInt(m[1], 10) : 0;
+    }
+
+    function onPostalCodeInput(val) {
+      const cpNum = extractArCpNumber(val);
+      const hintEl = document.getElementById('co-cp-zone-hint');
+      const provInp = document.getElementById('co-province');
+      let label = '';
+      let autoProv = '';
+      if (cpNum >= 1000 && cpNum <= 1499) { label = 'Zona AMBA / CABA detectada'; autoProv = 'CABA'; }
+      else if (cpNum >= 1500 && cpNum <= 1999) { label = 'Zona GBA / Buenos Aires detectada'; autoProv = 'Buenos Aires'; }
+      else if (cpNum >= 2000 && cpNum <= 3099) { label = 'Zona Centro (Santa Fe) detectada'; autoProv = 'Santa Fe'; }
+      else if (cpNum >= 5000 && cpNum <= 5999) { label = 'Zona Centro / Cuyo detectada'; autoProv = cpNum < 5500 ? 'Córdoba' : 'Mendoza'; }
+      else if (cpNum >= 8000 && cpNum <= 9499) { label = 'Zona Patagonia / Sur detectada'; autoProv = cpNum >= 9400 ? 'Tierra del Fuego' : 'Patagonia'; }
+      else if (cpNum >= 3100 && cpNum <= 7999) { label = 'Envío Nacional calculado por CP'; }
+
+      if (hintEl) {
+        if (label) {
+          hintEl.innerText = label;
+          hintEl.classList.remove('hidden');
+        } else {
+          hintEl.classList.add('hidden');
+        }
+      }
+      if (autoProv && provInp && !provInp.value.trim()) {
+        provInp.value = autoProv;
+      }
+      updateCartBar();
+    }
+
     function computeZoneDeliveryRate() {
       if (selectedDelivery === 'pickup') return 0;
       if (selectedDelivery === 'branch') return Number(store?.shipping_branch_rate || 0);
       const flat = Number(store?.shipping_flat_rate || 0);
       const localR = Number(store?.shipping_local_rate || 0);
       const regR = Number(store?.shipping_regional_rate || 0);
-      if (localR <= 0 && regR <= 0) return flat;
+      const patR = Number(store?.shipping_patagonia_rate || 0);
+      if (localR <= 0 && regR <= 0 && patR <= 0) return flat;
+
+      const cpNum = extractArCpNumber(document.getElementById('co-cp')?.value || '');
       const prov = normalizeZoneStr(document.getElementById('co-province')?.value || '');
       const orig = normalizeZoneStr(store?.origin_province || '');
-      if (!prov) return flat;
       const cabaGba = ['caba', 'capital federal', 'ciudad autonoma de buenos aires', 'amba', 'gba'];
+      const patSet = ['neuquen', 'rio negro', 'chubut', 'santa cruz', 'tierra del fuego', 'patagonia', 'ushuaia', 'bariloche'];
+      const regSet = [...cabaGba, 'buenos aires', 'cordoba', 'santa fe', 'entre rios', 'la pampa', 'mendoza', 'san luis'];
+
+      if (cpNum >= 1000) {
+        if (cpNum >= 8000 && cpNum <= 9499 && patR > 0) return patR;
+        if (cpNum >= 1000 && cpNum <= 1999) {
+          if (localR > 0 && (!orig || [...cabaGba, 'buenos aires'].includes(orig))) return localR;
+          if (regR > 0) return regR;
+        }
+        if (((cpNum >= 2000 && cpNum <= 3599) || (cpNum >= 5000 && cpNum <= 5999) || (cpNum >= 6300 && cpNum <= 7999)) && regR > 0) return regR;
+      }
+      if (!prov) return flat;
+      if (patR > 0 && patSet.includes(prov)) return patR;
       if (localR > 0) {
         if (orig && (prov === orig || (cabaGba.includes(prov) && [...cabaGba, 'buenos aires'].includes(orig)))) return localR;
         if (!orig && cabaGba.includes(prov)) return localR;
       }
-      if (regR > 0) {
-        const regSet = [...cabaGba, 'buenos aires', 'cordoba', 'santa fe', 'entre rios', 'la pampa', 'mendoza', 'san luis'];
-        if (regSet.includes(prov)) return regR;
-      }
+      if (regR > 0 && regSet.includes(prov)) return regR;
       return flat;
     }
 
@@ -1303,6 +1383,7 @@
       const buyerData = {
         name: document.getElementById('co-name').value.trim(),
         phone: document.getElementById('co-phone').value.trim(),
+        email: (document.getElementById('co-email')?.value || '').trim(),
         address: document.getElementById('co-address').value.trim(),
         cp: document.getElementById('co-cp').value.trim(),
         city: document.getElementById('co-city').value.trim(),
@@ -1318,6 +1399,7 @@
             website_hp: document.getElementById('co-hp').value,
             customer_name: buyerData.name,
             customer_phone: buyerData.phone,
+            customer_email: buyerData.email,
             customer_address: buyerData.address,
             customer_postal_code: buyerData.cp,
             customer_city: buyerData.city,

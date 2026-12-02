@@ -55,6 +55,10 @@
           <label class="text-xs font-semibold text-slate-700 block mb-1">Contraseña *</label>
           <input type="password" id="adm-login-pw" required placeholder="••••••••" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900">
         </div>
+        <div id="adm-2fa-wrap" class="hidden p-3.5 rounded-2xl bg-violet-50 border border-violet-200 space-y-2">
+          <label class="text-xs font-bold text-violet-950 block">Código 2FA de 6 dígitos (Google Authenticator) *</label>
+          <input type="text" id="adm-login-totp" inputmode="numeric" maxlength="6" placeholder="123456" class="w-full px-3.5 py-2.5 bg-white border border-violet-300 rounded-xl font-mono font-extrabold text-center tracking-widest text-base focus:outline-none focus:border-slate-900">
+        </div>
         <div id="adm-login-err" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold"></div>
         <button type="submit" class="w-full py-3.5 bg-slate-950 hover:bg-slate-800 text-white font-bold rounded-xl shadow-md text-sm transition-all">
           Ingresar al Centro de Control →
@@ -217,18 +221,92 @@
           </div>
         </div>
 
+        <!-- CARD: SMTP EMAIL TRANSACCIONAL -->
+        <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4 text-xs sm:text-sm">
+          <div class="flex items-start justify-between gap-3 flex-wrap">
+            <div>
+              <h2 class="font-extrabold text-base text-slate-900">Correo Transaccional SMTP (Recupero de Clave y Comprobantes)</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Conecta Gmail (Contraseña de Aplicación), Brevo o Resend SMTP para envío automático de emails.</p>
+            </div>
+            <span id="cfg-smtp-pill" class="px-3 py-1 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-600">Sin configurar</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="sm:col-span-2">
+              <label class="text-xs font-bold text-slate-700 block mb-1">Servidor SMTP Host</label>
+              <input type="text" id="cfg-smtp-host" placeholder="smtp.gmail.com" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl">
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-700 block mb-1">Puerto</label>
+              <input type="number" id="cfg-smtp-port" value="587" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-bold text-center">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="text-xs font-bold text-slate-700 block mb-1">Correo Remitente (Usuario SMTP)</label>
+              <input type="email" id="cfg-smtp-user" placeholder="notificaciones@tudominio.com" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl">
+            </div>
+            <div>
+              <label class="text-xs font-bold text-slate-700 block mb-1">Clave / App Password SMTP (Cifrada)</label>
+              <input type="password" id="cfg-smtp-pass" placeholder="Dejar vacío para conservar actual" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl font-mono">
+            </div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button type="button" onclick="saveCtrlConfig()" class="py-3 px-4 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-2xl shadow">Guardar Correo SMTP</button>
+            <button type="button" onclick="testCtrlSmtp()" class="py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold rounded-2xl">Enviar Email de Prueba</button>
+          </div>
+        </div>
+
+        <!-- CARD: 2FA TOTP ADMIN SECURITY -->
+        <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4 text-xs sm:text-sm">
+          <div class="flex items-start justify-between gap-3 flex-wrap">
+            <div>
+              <h2 class="font-extrabold text-base text-slate-900">Segundo Factor 2FA (Google Authenticator)</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Protege esta consola maestra con código rotativo de 6 dígitos cada 30 segundos.</p>
+            </div>
+            <span id="cfg-2fa-pill" class="px-3 py-1 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-600">Opcional (Inactivo)</span>
+          </div>
+
+          <div id="cfg-2fa-inactive-box" class="space-y-3">
+            <button type="button" onclick="setupCtrl2FA()" class="py-2.5 px-4 bg-violet-600 hover:bg-violet-500 text-white font-bold rounded-xl shadow text-xs">
+              Generar Llave 2FA para Google Authenticator
+            </button>
+            <div id="cfg-2fa-setup-panel" class="hidden p-4 rounded-2xl bg-violet-50 border border-violet-200 space-y-3">
+              <p class="text-xs text-slate-700">1. Abre <strong>Google Authenticator</strong> o <strong>Authy</strong> → <em>Agregar clave de configuración</em> y pega este código secreto:</p>
+              <div class="p-2.5 bg-white rounded-xl border border-violet-200 font-mono font-extrabold text-sm text-center select-all" id="cfg-2fa-secret-display"></div>
+              <p class="text-xs text-slate-700">2. Escribe abajo el código de 6 dígitos que muestra tu celular para confirmar y activarlo:</p>
+              <div class="flex gap-2">
+                <input type="text" id="cfg-2fa-verify-code" maxlength="6" placeholder="123456" class="flex-1 px-3.5 py-2 bg-white border border-slate-300 rounded-xl font-mono font-extrabold text-center tracking-widest">
+                <button type="button" onclick="enableCtrl2FA()" class="px-4 py-2 bg-slate-950 text-white font-bold rounded-xl">Confirmar y Activar</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="cfg-2fa-active-box" class="hidden p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3 flex-wrap">
+            <span class="text-xs font-bold text-emerald-900">Protección 2FA activa al iniciar sesión en /control.</span>
+            <button type="button" onclick="disableCtrl2FA()" class="px-3.5 py-1.5 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 font-bold rounded-xl text-xs">Desactivar 2FA</button>
+          </div>
+        </div>
+
         <!-- CARD: PERMANENT PERSISTENCE & FULL PLATFORM BACKUP -->
         <div class="bg-white rounded-3xl p-6 border border-slate-200 shadow-sm space-y-4 text-xs sm:text-sm">
           <div class="flex items-start justify-between gap-3 flex-wrap">
             <div>
-              <h2 class="font-extrabold text-base text-slate-900">🛡️ Persistencia Permanente y Respaldo Global</h2>
-              <p class="text-xs text-slate-500 mt-0.5">Descarga o restaura en 1 clic todas las cuentas, claves, tiendas, productos, pedidos y suscripciones.</p>
+              <h2 class="font-extrabold text-base text-slate-900">🛡️ Persistencia Permanente, Anti-Sleep y Respaldo Diario</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Respaldo automático diario activo en servidor + URL liviana para mantener Render despierto 24/7.</p>
             </div>
             <span id="cfg-db-provider-pill" class="px-3 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800">PostgreSQL Activo</span>
           </div>
 
           <div id="cfg-db-advice" class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 leading-relaxed">
             Verificando motor de base de datos en Render...
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 flex-wrap text-xs">
+            <div>
+              <p class="font-bold text-slate-800">Respaldo diario automático: <span id="cfg-last-autobackup" class="text-emerald-700 font-mono">Activo</span></p>
+              <p class="text-slate-500 mt-0.5">URL Anti-Sleep (cron-job.org cada 10 min): <code id="cfg-ping-url" class="font-mono text-slate-800">/api/ping</code></p>
+            </div>
+            <button type="button" onclick="copyPingUrl()" class="px-3 py-1.5 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl font-bold text-slate-800">Copiar URL Ping</button>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
@@ -355,14 +433,23 @@
           method: 'POST',
           body: JSON.stringify({
             email: document.getElementById('adm-login-email').value.trim(),
-            password: document.getElementById('adm-login-pw').value
+            password: document.getElementById('adm-login-pw').value,
+            totp_code: (document.getElementById('adm-login-totp')?.value || '').trim()
           })
         });
+        if (res.requires_2fa) {
+          document.getElementById('adm-2fa-wrap').classList.remove('hidden');
+          document.getElementById('adm-login-totp')?.focus();
+          showCtrlToast('Ingresa tu código 2FA de 6 dígitos');
+          return;
+        }
         if (!res.user || res.user.role !== 'admin') {
           throw new Error('Esta cuenta es de comercio. Ingresa con tu correo de Administrador SaaS.');
         }
         token = res.token;
         localStorage.setItem(SESSION_KEY, token);
+        document.getElementById('adm-2fa-wrap').classList.add('hidden');
+        if (document.getElementById('adm-login-totp')) document.getElementById('adm-login-totp').value = '';
         await loadControlData();
       } catch (err) {
         errBox.innerText = err.message;
@@ -420,6 +507,30 @@
         document.getElementById('cfg-mp-link').value = cfg.platform_mp_pay_link || '';
         document.getElementById('cfg-base-url').value = cfg.public_base_url || window.location.origin;
         document.getElementById('cfg-trial-days').value = cfg.trial_days ?? 3;
+        if (document.getElementById('cfg-smtp-host')) document.getElementById('cfg-smtp-host').value = cfg.smtp_host || '';
+        if (document.getElementById('cfg-smtp-port')) document.getElementById('cfg-smtp-port').value = cfg.smtp_port || 587;
+        if (document.getElementById('cfg-smtp-user')) document.getElementById('cfg-smtp-user').value = cfg.smtp_user || '';
+        const smtpPill = document.getElementById('cfg-smtp-pill');
+        if (smtpPill) {
+          smtpPill.className = cfg.smtp_configured
+            ? 'px-3 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800'
+            : 'px-3 py-1 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-600';
+          smtpPill.innerText = cfg.smtp_configured ? 'SMTP Activo' : 'Sin configurar';
+        }
+        const totpOn = Boolean(cfg.totp_enabled);
+        const totpPill = document.getElementById('cfg-2fa-pill');
+        if (totpPill) {
+          totpPill.className = totpOn
+            ? 'px-3 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800'
+            : 'px-3 py-1 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-600';
+          totpPill.innerText = totpOn ? '2FA Activo' : 'Opcional (Inactivo)';
+        }
+        document.getElementById('cfg-2fa-inactive-box')?.classList.toggle('hidden', totpOn);
+        document.getElementById('cfg-2fa-active-box')?.classList.toggle('hidden', !totpOn);
+        const abEl = document.getElementById('cfg-last-autobackup');
+        if (abEl) abEl.innerText = cfg.last_auto_backup_at ? fmtDate(cfg.last_auto_backup_at) : 'Hoy (activo)';
+        const pingEl = document.getElementById('cfg-ping-url');
+        if (pingEl) pingEl.innerText = `${(cfg.public_base_url || window.location.origin).replace(/\/$/, '')}/api/ping`;
 
         const dbProv = cfg.db_provider || 'sqlite';
         const topBadge = document.getElementById('ctrl-db-badge');
@@ -662,13 +773,61 @@
             platform_mp_token: document.getElementById('cfg-mp-token').value.trim(),
             platform_mp_pay_link: document.getElementById('cfg-mp-link').value.trim(),
             public_base_url: document.getElementById('cfg-base-url').value.trim(),
-            trial_days: parseInt(document.getElementById('cfg-trial-days').value || '3')
+            trial_days: parseInt(document.getElementById('cfg-trial-days').value || '3'),
+            smtp_host: (document.getElementById('cfg-smtp-host')?.value || '').trim(),
+            smtp_port: parseInt(document.getElementById('cfg-smtp-port')?.value || '587'),
+            smtp_user: (document.getElementById('cfg-smtp-user')?.value || '').trim(),
+            smtp_pass: (document.getElementById('cfg-smtp-pass')?.value || '').trim()
           })
         });
         document.getElementById('cfg-mp-token').value = '';
+        if (document.getElementById('cfg-smtp-pass')) document.getElementById('cfg-smtp-pass').value = '';
         showCtrlToast('Configuración SaaS guardada en PostgreSQL ✅');
         await loadControlData();
       } catch (err) { alert(err.message); }
+    }
+
+    async function testCtrlSmtp() {
+      try {
+        await saveCtrlConfig();
+        const res = await ctrlApi('/api/admin/test-smtp', { method: 'POST', body: JSON.stringify({}) });
+        showCtrlToast(`Email de prueba enviado a ${res.sent_to}`);
+      } catch (err) { alert(err.message); }
+    }
+
+    async function setupCtrl2FA() {
+      try {
+        const res = await ctrlApi('/api/admin/2fa/setup', { method: 'POST', body: JSON.stringify({}) });
+        document.getElementById('cfg-2fa-secret-display').innerText = res.secret;
+        document.getElementById('cfg-2fa-setup-panel').classList.remove('hidden');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function enableCtrl2FA() {
+      try {
+        const code = (document.getElementById('cfg-2fa-verify-code')?.value || '').trim();
+        await ctrlApi('/api/admin/2fa/enable', { method: 'POST', body: JSON.stringify({ code }) });
+        document.getElementById('cfg-2fa-setup-panel').classList.add('hidden');
+        document.getElementById('cfg-2fa-verify-code').value = '';
+        showCtrlToast('Segundo factor 2FA activado');
+        await loadControlData();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function disableCtrl2FA() {
+      const password = prompt('Por seguridad, ingresa tu contraseña de administrador para desactivar 2FA:');
+      if (!password) return;
+      try {
+        await ctrlApi('/api/admin/2fa/disable', { method: 'POST', body: JSON.stringify({ password }) });
+        showCtrlToast('2FA desactivado');
+        await loadControlData();
+      } catch (err) { alert(err.message); }
+    }
+
+    function copyPingUrl() {
+      const txt = document.getElementById('cfg-ping-url')?.innerText || `${window.location.origin}/api/ping`;
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+      showCtrlToast('URL Anti-Sleep copiada al portapapeles');
     }
 
     function exportMerchantsCSV() {

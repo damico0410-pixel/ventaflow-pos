@@ -514,6 +514,10 @@ def load_config(conn=None):
         "SMTP_PORT": os.environ.get("SMTP_PORT", "587"),
         "SMTP_USER": os.environ.get("SMTP_USER", ""),
         "SMTP_PASS": os.environ.get("SMTP_PASS", ""),
+        "ADMIN_TOTP_ENABLED": "0",
+        "ADMIN_TOTP_SECRET": "",
+        "ADMIN_TOTP_PENDING_SECRET": "",
+        "LAST_AUTO_BACKUP_AT": "",
     }
     if os.path.exists(CONFIG_PATH):
         try:
@@ -540,7 +544,7 @@ def load_config(conn=None):
                 k, val = r['key'], r['value']
                 if k == 'MASTER_KEY_HEX' or val is None or val == '':
                     continue
-                if k in ('PLATFORM_MP_ACCESS_TOKEN', 'SMTP_PASS'):
+                if k in ('PLATFORM_MP_ACCESS_TOKEN', 'SMTP_PASS', 'ADMIN_TOTP_SECRET', 'ADMIN_TOTP_PENDING_SECRET'):
                     cfg[k] = decrypt_secret(val, conn)
                 else:
                     cfg[k] = val
@@ -566,7 +570,7 @@ def save_config(new_cfg, conn=None):
             if v is None:
                 continue
             val_str = str(v)
-            if k in ('PLATFORM_MP_ACCESS_TOKEN', 'SMTP_PASS') and val_str:
+            if k in ('PLATFORM_MP_ACCESS_TOKEN', 'SMTP_PASS', 'ADMIN_TOTP_SECRET', 'ADMIN_TOTP_PENDING_SECRET') and val_str:
                 val_str = encrypt_secret(val_str, conn)
             conn.execute(
                 '''INSERT INTO platform_settings (key, value) VALUES (?, ?)
@@ -727,6 +731,7 @@ def init_db():
             coupons_json TEXT DEFAULT '[]',
             shipping_local_rate REAL DEFAULT 0,
             shipping_regional_rate REAL DEFAULT 0,
+            shipping_patagonia_rate REAL DEFAULT 0,
             shipping_flat_rate REAL DEFAULT 0,
             shipping_branch_rate REAL DEFAULT 0,
             free_shipping_min REAL DEFAULT 0,
@@ -786,6 +791,7 @@ def init_db():
             folio_number TEXT NOT NULL,
             customer_name TEXT NOT NULL,
             customer_phone TEXT DEFAULT '',
+            customer_email TEXT DEFAULT '',
             customer_address TEXT DEFAULT '',
             customer_postal_code TEXT DEFAULT '',
             customer_city TEXT DEFAULT '',
@@ -895,6 +901,8 @@ def init_db():
         "ALTER TABLE store_profiles ADD COLUMN coupons_json TEXT DEFAULT '[]'",
         "ALTER TABLE store_profiles ADD COLUMN shipping_local_rate REAL DEFAULT 0",
         "ALTER TABLE store_profiles ADD COLUMN shipping_regional_rate REAL DEFAULT 0",
+        "ALTER TABLE store_profiles ADD COLUMN shipping_patagonia_rate REAL DEFAULT 0",
+        "ALTER TABLE orders ADD COLUMN customer_email TEXT DEFAULT ''",
     ]
     for alter_sql in migrations:
         try:
@@ -1071,30 +1079,59 @@ def resolve_mp_currency(profile_row):
     return code if code in MP_SUPPORTED_CURRENCIES else 'ARS'
 
 
-def compute_zone_shipping_rate(profile_row, delivery_method: str, dest_province: str = '') -> float:
+def extract_ar_cp_number(cp_str: str) -> int:
+    m = re.search(r'(\d{4})', str(cp_str or ''))
+    return int(m.group(1)) if m else 0
+
+
+def compute_zone_shipping_rate(profile_row, delivery_method: str, dest_province: str = '', dest_cp: str = '') -> float:
     if delivery_method == 'pickup':
         return 0.0
     if delivery_method == 'branch':
         return max(0.0, float(profile_row['shipping_branch_rate'] or 0))
     flat = max(0.0, float(profile_row['shipping_flat_rate'] or 0))
-    local_r = max(0.0, float(profile_row['shipping_local_rate'] or 0)) if 'shipping_local_rate' in profile_row.keys() else 0.0
-    reg_r = max(0.0, float(profile_row['shipping_regional_rate'] or 0)) if 'shipping_regional_rate' in profile_row.keys() else 0.0
-    if local_r <= 0 and reg_r <= 0:
+    keys = profile_row.keys()
+    local_r = max(0.0, float(profile_row['shipping_local_rate'] or 0)) if 'shipping_local_rate' in keys else 0.0
+    reg_r = max(0.0, float(profile_row['shipping_regional_rate'] or 0)) if 'shipping_regional_rate' in keys else 0.0
+    pat_r = max(0.0, float(profile_row['shipping_patagonia_rate'] or 0)) if 'shipping_patagonia_rate' in keys else 0.0
+    if local_r <= 0 and reg_r <= 0 and pat_r <= 0:
         return flat
-    prov_norm = slugify(dest_province).replace('-', ' ')
-    orig_norm = slugify(profile_row['origin_province'] or '').replace('-', ' ')
+
+    cp_num = extract_ar_cp_number(dest_cp)
+    orig_cp_num = extract_ar_cp_number(profile_row['origin_postal_code'] or '') if 'origin_postal_code' in keys else 0
+    prov_norm = slugify(dest_province).replace('-', ' ') if dest_province else ''
+    orig_norm = slugify(profile_row['origin_province'] or '').replace('-', ' ') if (profile_row['origin_province'] or '') else ''
+
+    caba_gba = {'caba', 'capital federal', 'ciudad autonoma de buenos aires', 'amba', 'gba'}
+    patagonia_set = {'neuquen', 'rio negro', 'chubut', 'santa cruz', 'tierra del fuego', 'patagonia', 'ushuaia', 'bariloche'}
+    regional_set = caba_gba | {'buenos aires', 'cordoba', 'santa fe', 'entre rios', 'la pampa', 'mendoza', 'san luis'}
+
+    # 1. Clasificación automática por Código Postal Argentino (1000-9499)
+    if cp_num >= 1000:
+        if 8000 <= cp_num <= 9499 and pat_r > 0:
+            return pat_r
+        if 1000 <= cp_num <= 1999:
+            if local_r > 0 and (not orig_cp_num or 1000 <= orig_cp_num <= 1999 or not orig_norm or orig_norm in (caba_gba | {'buenos aires'})):
+                return local_r
+            if reg_r > 0:
+                return reg_r
+        if orig_cp_num and abs(cp_num - orig_cp_num) < 200 and local_r > 0:
+            return local_r
+        if ((2000 <= cp_num <= 3599) or (5000 <= cp_num <= 5999) or (6300 <= cp_num <= 6399) or (7000 <= cp_num <= 7999)) and reg_r > 0:
+            return reg_r
+
+    # 2. Clasificación por Provincia
     if not prov_norm:
         return flat
-    caba_gba = {'caba', 'capital federal', 'ciudad autonoma de buenos aires', 'amba', 'gba'}
+    if pat_r > 0 and prov_norm in patagonia_set:
+        return pat_r
     if local_r > 0:
         if orig_norm and (prov_norm == orig_norm or (prov_norm in caba_gba and orig_norm in (caba_gba | {'buenos aires'}))):
             return local_r
         if not orig_norm and prov_norm in caba_gba:
             return local_r
-    if reg_r > 0:
-        regional_set = caba_gba | {'buenos aires', 'cordoba', 'santa fe', 'entre rios', 'la pampa', 'mendoza', 'san luis'}
-        if prov_norm in regional_set:
-            return reg_r
+    if reg_r > 0 and prov_norm in regional_set:
+        return reg_r
     return flat
 
 
@@ -1127,26 +1164,150 @@ def mp_api_request(method, path, token, payload=None):
         return resp.status, json.loads(resp.read().decode('utf-8'))
 
 
-def send_recovery_email(cfg, to_email, code):
-    host = cfg.get('SMTP_HOST', '').strip()
-    user = cfg.get('SMTP_USER', '').strip()
-    pw = cfg.get('SMTP_PASS', '').strip()
+def send_smtp_email(cfg, to_email: str, subject: str, plain_body: str) -> bool:
+    host = (cfg.get('SMTP_HOST') or '').strip()
+    user = (cfg.get('SMTP_USER') or '').strip()
+    pw = (cfg.get('SMTP_PASS') or '').strip()
     port = int(cfg.get('SMTP_PORT') or 587)
-    if not (host and user and pw):
+    if not (host and user and pw and to_email and '@' in to_email):
         return False
     msg = EmailMessage()
-    msg['Subject'] = f'Código de recuperación VentaFlow POS: {code}'
+    msg['Subject'] = subject
     msg['From'] = user
-    msg['To'] = to_email
-    msg.set_content(
+    msg['To'] = to_email.strip()
+    msg.set_content(plain_body)
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=12) as server:
+            server.login(user, pw)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=12) as server:
+            server.starttls()
+            server.login(user, pw)
+            server.send_message(msg)
+    return True
+
+
+def send_recovery_email(cfg, to_email, code):
+    return send_smtp_email(
+        cfg,
+        to_email,
+        f'Código de recuperación VentaFlow POS: {code}',
         f'Hola,\n\nTu código para restablecer tu contraseña en VentaFlow POS es: {code}\n'
         f'Este código vence en 15 minutos.\n\nEquipo VentaFlow POS'
     )
-    with smtplib.SMTP(host, port, timeout=10) as server:
-        server.starttls()
-        server.login(user, pw)
-        server.send_message(msg)
-    return True
+
+
+def send_order_confirmation_async(to_email: str, store_name: str, folio: str, tracking_code: str, total_fmt: str, track_url: str):
+    if not to_email or '@' not in to_email:
+        return
+
+    def _worker():
+        try:
+            cfg = load_config()
+            send_smtp_email(
+                cfg,
+                to_email,
+                f'Pedido {folio} confirmado en {store_name} ({tracking_code})',
+                f'¡Hola!\n\nRecibimos tu pedido {folio} en {store_name}.\n'
+                f'Código de seguimiento: {tracking_code}\n'
+                f'Total: {total_fmt}\n\n'
+                f'Sigue el estado de tu envío en vivo aquí:\n{track_url}\n\n'
+                f'¡Muchas gracias por tu compra!'
+            )
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+# ================= RFC 6238 TOTP (2FA 6 DÍGITOS GOOGLE AUTHENTICATOR) =================
+
+def generate_totp_secret() -> str:
+    return base64.b32encode(secrets.token_bytes(20)).decode('ascii').rstrip('=')
+
+
+def compute_totp(secret_b32: str, for_time: int = None) -> str:
+    clean = re.sub(r'[^A-Z2-7]', '', str(secret_b32 or '').upper())
+    if not clean:
+        return ''
+    pad = '=' * ((8 - len(clean) % 8) % 8)
+    key = base64.b32decode(clean + pad, casefold=True)
+    ts = int(time.time() if for_time is None else for_time)
+    counter = (ts // 30).to_bytes(8, 'big')
+    digest = hmac.new(key, counter, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = (int.from_bytes(digest[offset:offset + 4], 'big') & 0x7FFFFFFF) % 1_000_000
+    return f"{code_int:06d}"
+
+
+def verify_totp(secret_b32: str, code_str: str, window: int = 1) -> bool:
+    cand = re.sub(r'\D', '', str(code_str or ''))
+    if len(cand) != 6 or not secret_b32:
+        return False
+    now_ts = int(time.time())
+    for step in range(-window, window + 1):
+        expected = compute_totp(secret_b32, now_ts + step * 30)
+        if expected and hmac.compare_digest(expected, cand):
+            return True
+    return False
+
+
+def build_platform_backup_dict(conn):
+    users_rows = [dict(r) for r in conn.execute('SELECT * FROM users ORDER BY id ASC').fetchall()]
+    prof_rows = []
+    for r in conn.execute('SELECT * FROM store_profiles ORDER BY user_id ASC').fetchall():
+        d = dict(r)
+        d['_mp_plain'] = decrypt_secret(d.get('mp_access_token') or '', conn)
+        d['mp_access_token'] = ''
+        prof_rows.append(d)
+    cfg = load_config(conn)
+    safe_settings = {
+        k: cfg.get(k, '')
+        for k in ('PLATFORM_MP_ACCESS_TOKEN', 'PLATFORM_MP_PAY_LINK', 'PUBLIC_BASE_URL', 'TRIAL_DAYS', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS')
+        if cfg.get(k)
+    }
+    return {
+        'ok': True,
+        'backup_format': 'ventaflow-platform-v8',
+        'exported_at': utc_now().isoformat(),
+        'db_provider': detect_db_provider(),
+        'settings': safe_settings,
+        'users': users_rows,
+        'store_profiles': prof_rows,
+        'products': [dict(r) for r in conn.execute('SELECT * FROM products').fetchall()],
+        'customers': [dict(r) for r in conn.execute('SELECT * FROM customers').fetchall()],
+        'orders': [dict(r) for r in conn.execute('SELECT * FROM orders').fetchall()],
+        'expenses': [dict(r) for r in conn.execute('SELECT * FROM expenses').fetchall()],
+        'subscription_payments': [dict(r) for r in conn.execute('SELECT * FROM subscription_payments').fetchall()],
+    }
+
+
+def run_daily_auto_backup():
+    bdir = os.path.join(BASE_DIR, 'backups')
+    os.makedirs(bdir, exist_ok=True)
+    day_tag = utc_now().strftime('%Y-%m-%d')
+    out_file = os.path.join(bdir, f'auto_backup_{day_tag}.json')
+    conn = get_db()
+    try:
+        snap = build_platform_backup_dict(conn)
+        with open(out_file, 'w', encoding='utf-8') as f:
+            json.dump(snap, f, ensure_ascii=False)
+        now_iso = utc_now().isoformat()
+        save_config({'LAST_AUTO_BACKUP_AT': now_iso}, conn)
+        # Conservar últimos 7 respaldos diarios automáticos
+        auto_files = sorted(
+            [fn for fn in os.listdir(bdir) if fn.startswith('auto_backup_') and fn.endswith('.json')],
+            reverse=True
+        )
+        for old_fn in auto_files[7:]:
+            try:
+                os.remove(os.path.join(bdir, old_fn))
+            except Exception:
+                pass
+        return out_file
+    finally:
+        conn.close()
 
 
 def activate_user_subscription(conn, user_id, payment_id, amount, raw_data, days=SUBSCRIPTION_DAYS):
@@ -1218,18 +1379,26 @@ def compute_subscription_info(user_row):
 
 def start_keepalive_daemon():
     def _loop():
+        try:
+            run_daily_auto_backup()
+        except Exception:
+            pass
+        ticks = 0
         while True:
-            time.sleep(540)
+            time.sleep(540)  # cada 9 min (< 15 min de reposo de Render Free)
+            ticks += 1
             try:
                 c = get_db()
                 try:
                     cleanup_expired_auth_tokens(c)
                 finally:
                     c.close()
+                if ticks % 80 == 0:  # cada ~12 horas asegura respaldo diario fresco
+                    run_daily_auto_backup()
                 cfg = load_config()
                 base = (cfg.get('PUBLIC_BASE_URL') or os.environ.get('RENDER_EXTERNAL_URL') or '').rstrip('/')
                 if base.startswith('https://'):
-                    req = urllib.request.Request(f"{base}/api/health", headers={'User-Agent': 'VentaFlow-KeepAlive/9.0'})
+                    req = urllib.request.Request(f"{base}/api/ping", headers={'User-Agent': 'VentaFlow-KeepAlive/11.0'})
                     with urllib.request.urlopen(req, timeout=10) as _:
                         pass
             except Exception:
@@ -1455,7 +1624,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self):
         parsed = urlparse(self.path)
         path = parsed.path
-        if path == '/api/health':
+        if path in ('/api/health', '/api/ping'):
             self.send_response(200)
             self.send_security_headers()
             self.end_headers()
@@ -1477,6 +1646,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         if not self.check_global_shield(path):
             return
 
+        if path == '/api/ping':
+            self.send_json(200, {'ok': True, 'pong': True, 'ts': int(time.time())})
+            return
+
         if path == '/api/health':
             conn = get_db()
             try:
@@ -1484,11 +1657,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 trial_days = int(cfg.get('TRIAL_DAYS') or DEFAULT_TRIAL_DAYS)
                 self.send_json(200, {
                     'ok': True,
-                    'version': '10.0-enterprise',
+                    'version': '11.0-enterprise',
                     'database': 'postgresql' if IS_POSTGRES else 'sqlite',
                     'db_provider': detect_db_provider(),
                     'mp_platform_configured': bool(cfg.get('PLATFORM_MP_ACCESS_TOKEN') or cfg.get('PLATFORM_MP_PAY_LINK')),
-                    'smtp_configured': bool(cfg.get('SMTP_HOST') and cfg.get('SMTP_USER')),
+                    'smtp_configured': bool(cfg.get('SMTP_HOST') and cfg.get('SMTP_USER') and cfg.get('SMTP_PASS')),
+                    'totp_enabled': cfg.get('ADMIN_TOTP_ENABLED') == '1',
+                    'last_auto_backup_at': cfg.get('LAST_AUTO_BACKUP_AT', ''),
                     'subscription_price': SUBSCRIPTION_PRICE,
                     'subscription_days': SUBSCRIPTION_DAYS,
                     'trial_days': trial_days
@@ -1822,6 +1997,42 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        # Endpoint binario optimizado con ETag y caché HTTP para imágenes de catálogo
+        if path.startswith('/api/public/media/product/'):
+            pid = re.sub(r'[^a-zA-Z0-9_]', '', path.split('/')[5][:40])
+            conn = get_db()
+            try:
+                prow = conn.execute('SELECT image_url FROM products WHERE id = ?', (pid,)).fetchone()
+            finally:
+                conn.close()
+            src = (prow['image_url'] if prow else '') or ''
+            m = re.match(r'^data:(image/(?:png|jpeg|jpg|webp));base64,(.+)$', src, re.S)
+            if not m:
+                self.send_json(404, {'error': 'Imagen no encontrada'})
+                return
+            etag = f'"{hashlib.sha1(src.encode("ascii", errors="ignore")).hexdigest()[:16]}"'
+            if (self.headers.get('If-None-Match') or '').strip() == etag:
+                self.send_response(304)
+                self.send_security_headers()
+                self.send_header('ETag', etag)
+                self.send_header('Cache-Control', 'public, max-age=86400')
+                self.end_headers()
+                return
+            try:
+                raw = base64.b64decode(m.group(2))
+            except Exception:
+                self.send_json(404, {'error': 'Imagen inválida'})
+                return
+            self.send_response(200)
+            self.send_security_headers()
+            self.send_header('Content-Type', m.group(1).replace('jpg', 'jpeg'))
+            self.send_header('ETag', etag)
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if path.startswith('/api/public/store/'):
             slug = re.sub(r'[^a-z0-9\-]', '', path.split('/')[4].strip().lower())[:64]
             conn = get_db()
@@ -1840,12 +2051,18 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 products = conn.execute(
-                    'SELECT id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, category, stock, image_url, gallery_json, variants_json FROM products WHERE user_id = ? ORDER BY category ASC, name ASC',
+                    'SELECT id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, category, stock, min_stock, image_url, gallery_json, variants_json FROM products WHERE user_id = ? ORDER BY category ASC, name ASC',
                     (owner['id'],)
                 ).fetchall()
                 pub_prods = []
                 for p in products:
                     pd = dict(p)
+                    img_u = pd.get('image_url') or ''
+                    if img_u.startswith('data:image/'):
+                        vtag = hashlib.sha1(img_u.encode('ascii', errors='ignore')).hexdigest()[:10]
+                        pd['media_url'] = f"/api/public/media/product/{pd['id']}?v={vtag}"
+                    else:
+                        pd['media_url'] = img_u
                     try:
                         pd['variants'] = json.loads(pd.get('variants_json') or '[]')
                     except Exception:
@@ -1890,6 +2107,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'has_coupons': has_coupons,
                         'shipping_local_rate': float(profile['shipping_local_rate'] or 0),
                         'shipping_regional_rate': float(profile['shipping_regional_rate'] or 0),
+                        'shipping_patagonia_rate': float(profile['shipping_patagonia_rate'] or 0) if 'shipping_patagonia_rate' in profile.keys() else 0.0,
                         'shipping_flat_rate': float(profile['shipping_flat_rate'] or 0),
                         'shipping_branch_rate': float(profile['shipping_branch_rate'] or 0),
                         'free_shipping_min': float(profile['free_shipping_min'] or 0),
@@ -2003,7 +2221,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'public_base_url': cfg.get('PUBLIC_BASE_URL', ''),
                         'trial_days': int(cfg.get('TRIAL_DAYS') or DEFAULT_TRIAL_DAYS),
                         'smtp_host': cfg.get('SMTP_HOST', ''),
-                        'smtp_user': cfg.get('SMTP_USER', '')
+                        'smtp_port': int(cfg.get('SMTP_PORT') or 587),
+                        'smtp_user': cfg.get('SMTP_USER', ''),
+                        'smtp_configured': bool(cfg.get('SMTP_HOST') and cfg.get('SMTP_USER') and cfg.get('SMTP_PASS')),
+                        'totp_enabled': cfg.get('ADMIN_TOTP_ENABLED') == '1',
+                        'last_auto_backup_at': cfg.get('LAST_AUTO_BACKUP_AT', '')
                     }
                 })
             finally:
@@ -2017,39 +2239,104 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if not user or user['role'] != 'admin':
                     self.send_json(403, {'error': 'Acceso exclusivo para administrador'})
                     return
-                users_rows = [dict(r) for r in conn.execute('SELECT * FROM users ORDER BY id ASC').fetchall()]
-                prof_rows = []
-                for r in conn.execute('SELECT * FROM store_profiles ORDER BY user_id ASC').fetchall():
-                    d = dict(r)
-                    d['_mp_plain'] = decrypt_secret(d.get('mp_access_token') or '', conn)
-                    d['mp_access_token'] = ''
-                    prof_rows.append(d)
-                cfg = load_config(conn)
-                safe_settings = {
-                    k: cfg.get(k, '')
-                    for k in ('PLATFORM_MP_ACCESS_TOKEN', 'PLATFORM_MP_PAY_LINK', 'PUBLIC_BASE_URL', 'TRIAL_DAYS', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS')
-                    if cfg.get(k)
-                }
-                self.send_json(200, {
-                    'ok': True,
-                    'backup_format': 'ventaflow-platform-v8',
-                    'exported_at': utc_now().isoformat(),
-                    'db_provider': detect_db_provider(),
-                    'settings': safe_settings,
-                    'users': users_rows,
-                    'store_profiles': prof_rows,
-                    'products': [dict(r) for r in conn.execute('SELECT * FROM products').fetchall()],
-                    'customers': [dict(r) for r in conn.execute('SELECT * FROM customers').fetchall()],
-                    'orders': [dict(r) for r in conn.execute('SELECT * FROM orders').fetchall()],
-                    'expenses': [dict(r) for r in conn.execute('SELECT * FROM expenses').fetchall()],
-                    'subscription_payments': [dict(r) for r in conn.execute('SELECT * FROM subscription_payments').fetchall()],
-                })
+                self.send_json(200, build_platform_backup_dict(conn))
             finally:
                 conn.close()
             return
 
+        if path == '/api/admin/auto-backups':
+            conn = get_db()
+            try:
+                user = self.get_current_user(conn)
+                if not user or user['role'] != 'admin':
+                    self.send_json(403, {'error': 'Acceso exclusivo para administrador'})
+                    return
+            finally:
+                conn.close()
+            bdir = os.path.join(BASE_DIR, 'backups')
+            files = []
+            if os.path.isdir(bdir):
+                for fn in sorted(os.listdir(bdir), reverse=True):
+                    if fn.startswith('auto_backup_') and fn.endswith('.json'):
+                        fp = os.path.join(bdir, fn)
+                        files.append({'filename': fn, 'size': os.path.getsize(fp)})
+            self.send_json(200, {'ok': True, 'backups': files})
+            return
+
         if path.startswith('/api/'):
             self.send_json(404, {'error': 'Ruta API no encontrada'})
+            return
+
+        # Imagen Open Graph (logo de la tienda) para vista previa en WhatsApp / redes
+        if path.startswith('/og/') and path.endswith('.jpg'):
+            slug = re.sub(r'[^a-z0-9\-]', '', path[4:-4].lower())[:64]
+            conn = get_db()
+            try:
+                prof = conn.execute('SELECT user_id, logo_data_url FROM store_profiles WHERE lower(slug) = ?', (slug,)).fetchone()
+                src = (prof['logo_data_url'] if prof else '') or ''
+                if prof and not src:
+                    pr = conn.execute("SELECT image_url FROM products WHERE user_id = ? AND image_url LIKE 'data:image/%' LIMIT 1", (prof['user_id'],)).fetchone()
+                    src = (pr['image_url'] if pr else '') or ''
+            finally:
+                conn.close()
+            m = re.match(r'^data:(image/(?:png|jpeg|jpg|webp));base64,(.+)$', src, re.S)
+            if not m:
+                self.serve_static_allowlisted('/icon.svg')
+                return
+            try:
+                raw = base64.b64decode(m.group(2))
+            except Exception:
+                self.send_json(404, {'error': 'Imagen no disponible'})
+                return
+            self.send_response(200)
+            self.send_security_headers()
+            self.send_header('Content-Type', m.group(1).replace('jpg', 'jpeg'))
+            self.send_header('Cache-Control', 'public, max-age=3600')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path.startswith('/tienda/') and len(path) > 8:
+            slug = re.sub(r'[^a-z0-9\-]', '', path[8:].strip('/').lower())[:64]
+            conn = get_db()
+            try:
+                prof = conn.execute('SELECT name, address, instagram FROM store_profiles WHERE lower(slug) = ?', (slug,)).fetchone()
+                base_url = self.get_base_url(conn)
+            finally:
+                conn.close()
+            try:
+                with open(os.path.join(BASE_DIR, 'tienda.html'), 'r', encoding='utf-8') as f:
+                    page = f.read()
+            except Exception:
+                self.send_json(404, {'error': 'Recurso no encontrado.'})
+                return
+            if prof:
+                def h(s):
+                    return (str(s or '').replace('&', '&amp;').replace('<', '&lt;')
+                            .replace('>', '&gt;').replace('"', '&quot;'))
+                title = f"{prof['name']} — Tienda Oficial Online"
+                desc = 'Mirá el catálogo, comprá en minutos y seguí tu envío en vivo.'
+                url = f"{base_url}/tienda/{slug}"
+                meta = (
+                    f'<title>{h(title)}</title>\n'
+                    f'  <meta name="description" content="{h(desc)}">\n'
+                    f'  <meta property="og:type" content="website">\n'
+                    f'  <meta property="og:title" content="{h(title)}">\n'
+                    f'  <meta property="og:description" content="{h(desc)}">\n'
+                    f'  <meta property="og:url" content="{h(url)}">\n'
+                    f'  <meta property="og:image" content="{h(base_url)}/og/{slug}.jpg">\n'
+                    f'  <meta name="twitter:card" content="summary_large_image">'
+                )
+                page = page.replace('<title>Tienda Oficial Online</title>', meta, 1)
+            body_b = page.encode('utf-8')
+            self.send_response(200)
+            self.send_security_headers()
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('Content-Length', str(len(body_b)))
+            self.end_headers()
+            self.wfile.write(body_b)
             return
 
         if path in ('/', ''):
@@ -2160,6 +2447,20 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     SHIELD.record_auth_failure(ip, email)
                     self.send_json(401, {'error': 'Correo o contraseña incorrectos.'})
                     return
+                if user['role'] == 'admin':
+                    cfg = load_config(conn)
+                    if cfg.get('ADMIN_TOTP_ENABLED') == '1' and cfg.get('ADMIN_TOTP_SECRET'):
+                        totp_code = str(body.get('totp_code') or '').strip()
+                        if not totp_code:
+                            self.send_json(200, {
+                                'requires_2fa': True,
+                                'message': 'Ingresa el código de 6 dígitos de tu aplicación autenticadora (2FA).'
+                            })
+                            return
+                        if not verify_totp(cfg['ADMIN_TOTP_SECRET'], totp_code):
+                            SHIELD.record_auth_failure(ip, email)
+                            self.send_json(401, {'error': 'Código de seguridad 2FA incorrecto o vencido.'})
+                            return
                 SHIELD.clear_auth_failures(ip, email)
                 sess_token = secrets.token_urlsafe(32)
                 now_iso = utc_now().isoformat()
@@ -3188,6 +3489,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 req_items = body.get('items') or []
                 cname = (body.get('customer_name') or '').strip()[:100]
                 cphone = (body.get('customer_phone') or '').strip()[:40]
+                cemail = (body.get('customer_email') or '').strip().lower()[:120]
                 raw_del = body.get('delivery_method') or 'delivery'
                 if raw_del == 'pickup' and bool(profile['allow_pickup']):
                     delivery_method = 'pickup'
@@ -3300,7 +3602,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 elif free_min > 0 and net_merchandise >= free_min:
                     shipping_cost = 0.0
                 else:
-                    shipping_cost = compute_zone_shipping_rate(profile, delivery_method, cprov)
+                    shipping_cost = compute_zone_shipping_rate(profile, delivery_method, cprov, ccp)
 
                 tax_rate = max(0.0, float(profile['tax_rate'] or 0))
                 tax_amount = round(net_merchandise * (tax_rate / 100.0), 2) if tax_rate > 0 else 0.0
@@ -3348,15 +3650,15 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 conn.execute(
                     '''INSERT INTO orders (
-                           id, user_id, tracking_code, folio_number, customer_name, customer_phone,
+                           id, user_id, tracking_code, folio_number, customer_name, customer_phone, customer_email,
                            customer_address, customer_postal_code, customer_city, customer_province, branch_name,
                            customer_handle, items_json, subtotal, discount_amount,
                            discount_label, shipping_cost, tax_amount, total, total_cost, net_profit,
                            payment_status, payment_method, mp_payment_link, delivery_method,
                            dispatch_status, timeline_json, notes, source, created_at
-                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, 'to_prepare', ?, ?, 'web_store', ?)''',
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, 'to_prepare', ?, ?, 'web_store', ?)''',
                     (
-                        oid, owner['id'], tracking_code, folio_str, cname, cphone,
+                        oid, owner['id'], tracking_code, folio_str, cname, cphone, cemail,
                         caddr, ccp, ccity, cprov, branch_name,
                         json.dumps(enriched_items, ensure_ascii=False),
                         subtotal, discount_amount, discount_label, shipping_cost, tax_amount, grand_total, total_cost, net_profit,
@@ -3366,6 +3668,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.execute('UPDATE store_profiles SET next_folio_number = ? WHERE user_id = ?', (folio_num + 1, owner['id']))
                 upsert_customer_record(conn, owner['id'], cname, cphone, caddr, 'Tienda Web', ccp, ccity, cprov, inc_order=True)
                 conn.commit()
+                if cemail and '@' in cemail:
+                    base_u = self.get_base_url(conn)
+                    sym = profile['currency_symbol'] or '$'
+                    send_order_confirmation_async(cemail, profile['name'], folio_str, tracking_code, f"{sym} {grand_total:,.0f}", f"{base_u}/seguimiento.html?code={tracking_code}")
                 self.send_json(201, {
                     'order': {
                         'folio_number': folio_str,
@@ -3588,6 +3894,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     updates['TRIAL_DAYS'] = str(max(0, int(body['trial_days'] or 0)))
                 if 'smtp_host' in body:
                     updates['SMTP_HOST'] = body['smtp_host'].strip()
+                if 'smtp_port' in body and str(body['smtp_port']).strip():
+                    updates['SMTP_PORT'] = str(max(1, min(65535, int(body['smtp_port']))))
                 if 'smtp_user' in body:
                     updates['SMTP_USER'] = body['smtp_user'].strip()
                 if 'smtp_pass' in body and body['smtp_pass'].strip():
@@ -3596,6 +3904,102 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 self.send_json(200, {'ok': True})
             finally:
                 conn.close()
+            return
+
+        if path == '/api/admin/test-smtp':
+            conn = get_db()
+            try:
+                user = self.get_current_user(conn)
+                if not user or user['role'] != 'admin':
+                    self.send_json(403, {'error': 'Solo administrador'})
+                    return
+                cfg = load_config(conn)
+                to_em = (body.get('to_email') or user['email'] or '').strip()
+            finally:
+                conn.close()
+            try:
+                ok = send_smtp_email(
+                    cfg,
+                    to_em,
+                    'Prueba de Correo SMTP — VentaFlow POS',
+                    '¡Excelente! Tu servidor de correo transaccional en VentaFlow POS quedó configurado y operativo.'
+                )
+                if not ok:
+                    self.send_json(400, {'error': 'Completa primero Host, Puerto, Usuario y Contraseña SMTP y guarda.'})
+                    return
+                self.send_json(200, {'ok': True, 'sent_to': to_em})
+            except Exception as e:
+                self.send_json(502, {'error': f'No se pudo enviar correo SMTP: {e}'})
+            return
+
+        if path == '/api/admin/2fa/setup':
+            conn = get_db()
+            try:
+                user = self.get_current_user(conn)
+                if not user or user['role'] != 'admin':
+                    self.send_json(403, {'error': 'Solo administrador'})
+                    return
+                secret = generate_totp_secret()
+                save_config({'ADMIN_TOTP_PENDING_SECRET': secret}, conn)
+                issuer = 'VentaFlowPOS'
+                label = user['email']
+                otpauth = f"otpauth://totp/{issuer}:{label}?secret={secret}&issuer={issuer}&algorithm=SHA1&digits=6&period=30"
+                self.send_json(200, {'ok': True, 'secret': secret, 'otpauth_url': otpauth})
+            finally:
+                conn.close()
+            return
+
+        if path == '/api/admin/2fa/enable':
+            conn = get_db()
+            try:
+                user = self.get_current_user(conn)
+                if not user or user['role'] != 'admin':
+                    self.send_json(403, {'error': 'Solo administrador'})
+                    return
+                cfg = load_config(conn)
+                pending = cfg.get('ADMIN_TOTP_PENDING_SECRET') or cfg.get('ADMIN_TOTP_SECRET') or ''
+                code = str(body.get('code') or '').strip()
+                if not pending or not verify_totp(pending, code):
+                    self.send_json(400, {'error': 'Código de 6 dígitos inválido. Verifica la hora de tu celular e intenta nuevamente.'})
+                    return
+                save_config({'ADMIN_TOTP_SECRET': pending, 'ADMIN_TOTP_ENABLED': '1'}, conn)
+                self.send_json(200, {'ok': True, 'totp_enabled': True})
+            finally:
+                conn.close()
+            return
+
+        if path == '/api/admin/2fa/disable':
+            conn = get_db()
+            try:
+                user = self.get_current_user(conn)
+                if not user or user['role'] != 'admin':
+                    self.send_json(403, {'error': 'Solo administrador'})
+                    return
+                cfg = load_config(conn)
+                pw = str(body.get('password') or '')
+                code = str(body.get('code') or '').strip()
+                valid_pw = bool(pw) and verify_password(pw, user['password_hash'])
+                valid_code = bool(code) and verify_totp(cfg.get('ADMIN_TOTP_SECRET') or '', code)
+                if not (valid_pw or valid_code):
+                    self.send_json(401, {'error': 'Ingresa tu contraseña de administrador o código 2FA actual para desactivarlo.'})
+                    return
+                save_config({'ADMIN_TOTP_ENABLED': '0'}, conn)
+                self.send_json(200, {'ok': True, 'totp_enabled': False})
+            finally:
+                conn.close()
+            return
+
+        if path == '/api/admin/run-auto-backup':
+            conn = get_db()
+            try:
+                user = self.get_current_user(conn)
+                if not user or user['role'] != 'admin':
+                    self.send_json(403, {'error': 'Solo administrador'})
+                    return
+            finally:
+                conn.close()
+            out_fp = run_daily_auto_backup()
+            self.send_json(200, {'ok': True, 'filename': os.path.basename(out_fp)})
             return
 
         if path == '/api/admin/platform-restore':
@@ -3672,7 +4076,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol', 'tax_label',
                     'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link', 'cash_on_delivery',
                     'transfer_discount_pct', 'coupons_json', 'shipping_local_rate', 'shipping_regional_rate',
-                    'shipping_flat_rate', 'shipping_branch_rate', 'free_shipping_min', 'allow_pickup',
+                    'shipping_patagonia_rate', 'shipping_flat_rate', 'shipping_branch_rate', 'free_shipping_min', 'allow_pickup',
                     'next_folio_number', 'receipt_footer_message', 'mp_access_token', 'staff_pin',
                     'voice_accent', 'voice_template', 'voice_enabled'
                 ]
@@ -3845,7 +4249,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol',
                     'tax_label', 'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link',
                     'cash_on_delivery', 'transfer_discount_pct', 'coupons_json',
-                    'shipping_local_rate', 'shipping_regional_rate', 'shipping_flat_rate',
+                    'shipping_local_rate', 'shipping_regional_rate', 'shipping_patagonia_rate', 'shipping_flat_rate',
                     'shipping_branch_rate', 'free_shipping_min',
                     'allow_pickup', 'next_folio_number', 'receipt_footer_message', 'mp_access_token',
                     'staff_pin', 'voice_accent', 'voice_template'

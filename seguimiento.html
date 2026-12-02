@@ -546,7 +546,13 @@
           ctx.fillStyle = '#FFFFFF';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const compressed = canvas.toDataURL('image/jpeg', 0.78);
+          let compressed = '';
+          try {
+            const w = canvas.toDataURL('image/webp', 0.80);
+            compressed = (w && w.startsWith('data:image/webp')) ? w : canvas.toDataURL('image/jpeg', 0.78);
+          } catch (e) {
+            compressed = canvas.toDataURL('image/jpeg', 0.78);
+          }
           try {
             const resp = await fetch(`/api/public/track/${encodeURIComponent(activeTrackingCode)}/upload-proof`, {
               method: 'POST',
