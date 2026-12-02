@@ -1628,7 +1628,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             prof = conn.execute('SELECT user_id, logo_data_url FROM store_profiles WHERE lower(slug) = ?', (slug,)).fetchone()
             src = (prof['logo_data_url'] if prof else '') or ''
             if prof and not src:
-                pr = conn.execute("SELECT image_url FROM products WHERE user_id = ? AND image_url LIKE 'data:image/%' LIMIT 1", (prof['user_id'],)).fetchone()
+                pr = conn.execute("SELECT image_url FROM products WHERE user_id = ? AND image_url LIKE ? LIMIT 1", (prof['user_id'], 'data:image/%')).fetchone()
                 src = (pr['image_url'] if pr else '') or ''
         finally:
             conn.close()
