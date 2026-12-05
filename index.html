@@ -2263,6 +2263,12 @@
     </div>
   </div>
 
+  <!-- PÍLDORA DELICADA DE SINCRONIZACIÓN OFFLINE DE DEPÓSITO -->
+  <button type="button" id="offline-sync-pill" onclick="flushOfflineDispatchQueue(true)" class="hidden fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-full bg-amber-500/95 hover:bg-amber-600 text-slate-950 font-extrabold text-[11px] shadow-xl backdrop-blur-md border border-amber-300 flex items-center gap-1.5 no-print">
+    <span>📡</span>
+    <span id="offline-sync-pill-text">Sin conexión</span>
+  </button>
+
   <!-- MODAL: LISTA DE ESPERA DE PRODUCTO AGOTADO -->
   <div id="modal-waitlist" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden no-print" onclick="if(event.target===this) closeWaitlistModal()">
     <div class="bg-white w-full max-w-md rounded-[28px] p-5 shadow-2xl space-y-3 text-xs border border-amber-200">
@@ -3049,6 +3055,7 @@
       state.orders = boot.orders || [];
       state.expenses = boot.expenses || [];
       state.waitlist = boot.waitlist || [];
+      setTimeout(() => flushOfflineDispatchQueue(false), 1200);
       const isStaff = (boot.scope === 'staff' || currentUser.scope === 'staff') && currentUser.role !== 'admin';
       currentUser.scope = isStaff ? 'staff' : 'owner';
 
@@ -4766,21 +4773,130 @@
       document.getElementById('modal-pack-verify').classList.add('hidden');
     }
 
+    const OFFLINE_QUEUE_KEY = 'vf_offline_dispatch_queue_v1';
+
+    function getOfflineQueue() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(OFFLINE_QUEUE_KEY) || '[]');
+        return Array.isArray(arr) ? arr : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveOfflineQueue(arr) {
+      try {
+        localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(arr.slice(-50)));
+      } catch {
+        try {
+          const slim = arr.slice(-25).map(item => ({
+            ...item,
+            payload: item.payload ? { ...item.payload, packing_photo_url: '', packing_open_photo_url: '' } : {}
+          }));
+          localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(slim));
+        } catch {}
+      }
+      updateOfflineSyncPill();
+    }
+
+    function isNetworkOfflineError(err) {
+      if (!navigator.onLine) return true;
+      if (err instanceof TypeError) return true;
+      return /Failed to fetch|NetworkError|Load failed|fetch/i.test(String(err?.message || ''));
+    }
+
+    function enqueueOfflineAction(action) {
+      const q = getOfflineQueue();
+      q.push({ ...action, queued_at: new Date().toISOString() });
+      saveOfflineQueue(q);
+    }
+
+    function updateOfflineSyncPill() {
+      const pill = document.getElementById('offline-sync-pill');
+      const txt = document.getElementById('offline-sync-pill-text');
+      if (!pill || !txt) return;
+      const q = getOfflineQueue();
+      if (!navigator.onLine) {
+        txt.innerText = q.length ? `Modo Offline • ${q.length} acción(es) en cola` : 'Modo Offline • Depósito sin señal';
+        pill.classList.remove('hidden');
+      } else if (q.length > 0) {
+        txt.innerText = `Sincronizando ${q.length} acción(es) offline...`;
+        pill.classList.remove('hidden');
+      } else {
+        pill.classList.add('hidden');
+      }
+    }
+
+    let _flushingOffline = false;
+    async function flushOfflineDispatchQueue(manual = false) {
+      updateOfflineSyncPill();
+      if (_flushingOffline || !navigator.onLine || !sessionToken) return;
+      const q = getOfflineQueue();
+      if (!q.length) return;
+      _flushingOffline = true;
+      let synced = 0;
+      const remaining = [];
+      try {
+        for (let i = 0; i < q.length; i++) {
+          const act = q[i];
+          try {
+            if (act.type === 'pack-progress' && act.orderId) {
+              await api(`/api/orders/${act.orderId}/pack-progress`, { method: 'POST', body: JSON.stringify(act.payload || {}) });
+            } else if (act.type === 'complete-packing' && act.orderId) {
+              await api(`/api/orders/${act.orderId}/complete-packing`, { method: 'POST', body: JSON.stringify(act.payload || {}) });
+            } else if (act.type === 'scan-dispatch') {
+              await api('/api/orders/scan-dispatch', { method: 'POST', body: JSON.stringify(act.payload || {}) });
+            }
+            synced++;
+          } catch (err) {
+            if (isNetworkOfflineError(err)) {
+              remaining.push(...q.slice(i));
+              break;
+            }
+          }
+        }
+        saveOfflineQueue(remaining);
+        if (synced > 0) {
+          showQuickToast(`📡 ${synced} acción(es) de depósito sincronizadas automáticamente`, '✅');
+          if (typeof refreshBootstrapData === 'function') refreshBootstrapData();
+        } else if (manual && remaining.length > 0) {
+          showQuickToast('Aún sin señal estable para sincronizar', '📡');
+        }
+      } finally {
+        _flushingOffline = false;
+        updateOfflineSyncPill();
+      }
+    }
+
+    window.addEventListener('online', () => {
+      updateOfflineSyncPill();
+      flushOfflineDispatchQueue(false);
+    });
+    window.addEventListener('offline', () => {
+      updateOfflineSyncPill();
+      showQuickToast('Sin señal: puedes seguir empacando y escaneando, se guardará en cola offline', '📡');
+    });
+
     function syncPackProgressLive() {
       if (!packVerifyOrder) return;
       const totalU = packVerifyState.reduce((s, x) => s + x.qtyRequired, 0);
       const checkedU = packVerifyState.reduce((s, x) => s + x.qtyChecked, 0);
-      api(`/api/orders/${packVerifyOrder.id}/pack-progress`, {
+      const targetId = packVerifyOrder.id;
+      api(`/api/orders/${targetId}/pack-progress`, {
         method: 'POST',
         body: JSON.stringify({ checked: checkedU, total: totalU })
       }).then(res => {
         if (res && res.order) {
-          const idx = state.orders.findIndex(x => x.id === packVerifyOrder.id);
+          const idx = state.orders.findIndex(x => x.id === targetId);
           if (idx >= 0) state.orders[idx] = res.order;
-          packVerifyOrder = res.order;
+          if (packVerifyOrder && packVerifyOrder.id === targetId) packVerifyOrder = res.order;
           renderDispatchesList();
         }
-      }).catch(() => {});
+      }).catch(err => {
+        if (isNetworkOfflineError(err)) {
+          enqueueOfflineAction({ type: 'pack-progress', orderId: targetId, payload: { checked: checkedU, total: totalU } });
+        }
+      });
     }
 
     function renderPackVerifyList() {
@@ -4938,7 +5054,27 @@
           }
         }
       } catch (err) {
-        alert(err.message);
+        if (isNetworkOfflineError(err)) {
+          const targetId = packVerifyOrder.id;
+          const doneFolio = packVerifyOrder.folio_number;
+          enqueueOfflineAction({
+            type: 'complete-packing',
+            orderId: targetId,
+            payload: {
+              packing_photo_url: (photoDataUrl || '').length < 600000 ? (photoDataUrl || '') : '',
+              packing_open_photo_url: (packOpenPhotoData || '').length < 600000 ? (packOpenPhotoData || '') : '',
+              total: totalU
+            }
+          });
+          const idx = state.orders.findIndex(x => x.id === targetId);
+          if (idx >= 0) state.orders[idx] = { ...state.orders[idx], dispatch_status: 'packed' };
+          updatePendingDispatchBadge();
+          renderDispatchesList();
+          closePackVerifyModal();
+          showQuickToast(`📡 Sin señal: empaque ${doneFolio} guardado en cola offline`, '📦');
+        } else {
+          alert(err.message);
+        }
       }
     }
 
@@ -4983,7 +5119,23 @@
         document.getElementById('sd-guide-code').value = '';
         document.getElementById('sd-order-code')?.focus();
       } catch (err) {
-        alert(err.message);
+        if (isNetworkOfflineError(err)) {
+          enqueueOfflineAction({
+            type: 'scan-dispatch',
+            payload: { order_code, shipping_tracking, shipping_carrier }
+          });
+          const msgEl = document.getElementById('sd-last-result');
+          if (msgEl) {
+            msgEl.innerText = `📡 Sin señal: ${order_code} + ${shipping_tracking} guardado en cola offline (se subirá al volver internet)`;
+            msgEl.classList.remove('hidden');
+          }
+          document.getElementById('sd-order-code').value = '';
+          document.getElementById('sd-guide-code').value = '';
+          document.getElementById('sd-order-code')?.focus();
+          showQuickToast('Despacho guardado en cola offline', '📡');
+        } else {
+          alert(err.message);
+        }
       }
     }
 
