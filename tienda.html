@@ -429,8 +429,9 @@
         <div id="coupon-box-wrap" class="hidden pt-3 border-t border-slate-200/80 space-y-2">
           <label class="text-xs font-extrabold uppercase tracking-wider text-slate-700 block">🎟️ ¿Tienes un Cupón de Descuento?</label>
           <div class="flex gap-2">
-            <input type="text" id="co-coupon-input" placeholder="Ingresa tu código..." class="flex-1 min-w-0 px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl uppercase font-mono font-bold">
+            <input type="text" id="co-coupon-input" onkeydown="if(event.key==='Enter'){event.preventDefault();applyStoreCoupon();}" placeholder="Ingresa tu código..." class="flex-1 min-w-0 px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl uppercase font-mono font-bold">
             <button type="button" onclick="applyStoreCoupon()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-xl text-xs shrink-0">Aplicar</button>
+            <button type="button" id="btn-clear-coupon" onclick="clearStoreCoupon()" class="hidden px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-xl text-xs shrink-0" title="Quitar cupón">✕</button>
           </div>
           <p id="co-coupon-msg" class="hidden text-xs font-bold"></p>
         </div>
@@ -764,14 +765,27 @@
       updateCartBar();
     }
 
+    function clearStoreCoupon() {
+      appliedCoupon = null;
+      const inp = document.getElementById('co-coupon-input');
+      const msgEl = document.getElementById('co-coupon-msg');
+      const clrBtn = document.getElementById('btn-clear-coupon');
+      if (inp) inp.value = '';
+      if (msgEl) msgEl.classList.add('hidden');
+      if (clrBtn) clrBtn.classList.add('hidden');
+      updateCartBar();
+    }
+
     async function applyStoreCoupon() {
       const raw = (document.getElementById('co-coupon-input')?.value || '').trim().toUpperCase();
       const msgEl = document.getElementById('co-coupon-msg');
+      const clrBtn = document.getElementById('btn-clear-coupon');
       if (!raw) {
         appliedCoupon = null;
         if (msgEl) msgEl.classList.add('hidden');
+        if (clrBtn) clrBtn.classList.add('hidden');
         updateCartBar();
-        return;
+        return false;
       }
       try {
         const resp = await fetch(`/api/public/store/${encodeURIComponent(store.slug)}/validate-coupon`, {
@@ -787,7 +801,9 @@
           msgEl.innerText = `🎉 Cupón ${appliedCoupon.code} activado: -${appliedCoupon.pct}% de descuento`;
           msgEl.classList.remove('hidden');
         }
+        if (clrBtn) clrBtn.classList.remove('hidden');
         updateCartBar();
+        return true;
       } catch (err) {
         appliedCoupon = null;
         if (msgEl) {
@@ -795,7 +811,9 @@
           msgEl.innerText = err.message;
           msgEl.classList.remove('hidden');
         }
+        if (clrBtn) clrBtn.classList.add('hidden');
         updateCartBar();
+        return false;
       }
     }
 
@@ -910,6 +928,11 @@
         const price = Number(p.price || 0);
         const hasSale = comp > price && price > 0;
         const pctOff = hasSale ? Math.round(((comp - price) / comp) * 100) : 0;
+        const autoType = String(store?.auto_promo_type || 'none').toLowerCase();
+        const autoPct = Number(store?.auto_promo_pct || 0);
+        const autoPromoTag = !out
+          ? (autoType === '2x1' ? '2x1' : (autoType === '3x2' ? '3x2' : (autoType === 'pct' && autoPct > 0 ? `-${autoPct}% PROMO` : '')))
+          : '';
         const safeId = esc(p.id);
         const imgSrc = p.media_url || p.image_url || '';
 
@@ -926,7 +949,10 @@
                      <svg class="w-10 h-10" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 10.5V6a3.75 3.75 0 1 0-7.5 0v4.5m11.356-1.993 1.263 12c.07.665-.45 1.243-1.119 1.243H4.25a1.125 1.125 0 0 1-1.12-1.243l1.264-12A1.125 1.125 0 0 1 5.513 7.5h12.974c.576 0 1.059.435 1.119 1.007Z"/></svg>
                      <span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">${esc(p.category || 'Producto')}</span>
                    </div>`}
-              ${hasSale ? `<span class="absolute top-2.5 left-2.5 bg-rose-600 text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full shadow-sm">-${pctOff}%</span>` : ''}
+              <div class="absolute top-2.5 left-2.5 flex flex-col gap-1 items-start">
+                ${hasSale ? `<span class="bg-rose-600 text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full shadow-sm">-${pctOff}%</span>` : ''}
+                ${autoPromoTag ? `<span class="bg-violet-700 text-white text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow-sm">${esc(autoPromoTag)}</span>` : ''}
+              </div>
               ${isLow ? `<span class="absolute top-2.5 right-2.5 bg-amber-500 text-slate-950 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full shadow-sm">${stNum === 1 ? '¡Última unidad!' : `¡Últimas ${stNum}!`}</span>` : ''}
               ${out ? `<span class="absolute inset-0 bg-slate-950/45 backdrop-blur-[1px] flex items-center justify-center"><span class="bg-white text-slate-950 font-bold text-[11px] tracking-wider px-3 py-1 rounded-full shadow">AGOTADO</span></span>` : ''}
             </div>
@@ -1176,7 +1202,8 @@
       if (!detailProduct || Number(detailProduct.stock) <= 0) return;
       const wMin = Number(detailProduct.wholesale_min_qty || 0);
       const wPrice = Number(detailProduct.wholesale_price || 0);
-      const unitP = (wMin > 0 && wPrice > 0 && detailQty >= wMin) ? wPrice : Number(detailProduct.price);
+      const retailP = Number(detailProduct.price || 0);
+      const unitP = (wMin > 0 && wPrice > 0 && wPrice < retailP && detailQty >= wMin) ? wPrice : retailP;
       document.getElementById('pdm-add-btn').innerText = `🛒 Agregar al Carrito • ${fmt(unitP * detailQty)}`;
     }
 
@@ -1252,8 +1279,9 @@
     function getEffectiveUnitPrice(item) {
       const wMin = Number(item.wholesale_min_qty || 0);
       const wPrice = Number(item.wholesale_price || 0);
-      if (wMin > 0 && wPrice > 0 && item.quantity >= wMin) return wPrice;
-      return Number(item.price || 0);
+      const retail = Number(item.price || 0);
+      if (wMin > 0 && wPrice > 0 && wPrice < retail && item.quantity >= wMin) return wPrice;
+      return retail;
     }
 
     function normalizeZoneStr(s) {
@@ -1388,7 +1416,7 @@
       const t = computeTotals();
 
       document.getElementById('nav-cart-count').innerText = String(count);
-      document.getElementById('nav-cart-total').innerText = fmt(t.subtotal);
+      document.getElementById('nav-cart-total').innerText = fmt(t.netMerch);
 
       const bar = document.getElementById('cart-bar');
       const isShopVisible = !document.getElementById('buyer-section-shop').classList.contains('hidden');
@@ -1396,7 +1424,9 @@
         bar.classList.add('hidden');
       } else {
         document.getElementById('cart-count-badge').innerText = `${count} unid.`;
-        document.getElementById('cart-total-badge').innerText = `${fmt(t.subtotal)} →`;
+        document.getElementById('cart-total-badge').innerText = t.disc > 0
+          ? `${fmt(t.netMerch)} (-${fmt(t.disc)}) →`
+          : `${fmt(t.netMerch)} →`;
         bar.classList.remove('hidden');
       }
 
@@ -1426,12 +1456,12 @@
       const freeMin = Number(store?.free_shipping_min || 0);
       if (freeMin > 0 && selectedDelivery !== 'pickup') {
         prog.classList.remove('hidden');
-        const pct = Math.min(100, Math.round((t.subtotal / freeMin) * 100));
+        const pct = Math.min(100, Math.round((t.netMerch / freeMin) * 100));
         document.getElementById('free-ship-bar').style.width = `${pct}%`;
-        if (t.subtotal >= freeMin) {
+        if (t.netMerch >= freeMin) {
           document.getElementById('free-ship-text').innerText = '🎉 ¡Felicitaciones! Ya tienes Envío Gratis en este pedido';
         } else {
-          document.getElementById('free-ship-text').innerText = `🚚 Agrega ${fmt(freeMin - t.subtotal)} más para alcanzar Envío Gratis`;
+          document.getElementById('free-ship-text').innerText = `🚚 Agrega ${fmt(freeMin - t.netMerch)} más para alcanzar Envío Gratis`;
         }
       } else {
         prog.classList.add('hidden');
@@ -1489,6 +1519,14 @@
     async function submitPublicOrder(e) {
       e.preventDefault();
       if (!cart.length) return;
+      const typedCoupon = (document.getElementById('co-coupon-input')?.value || '').trim().toUpperCase();
+      if (typedCoupon && (!appliedCoupon || appliedCoupon.code !== typedCoupon)) {
+        const okCoupon = await applyStoreCoupon();
+        if (!okCoupon) {
+          showBuyerToast('Revisa o borra el código de cupón antes de continuar.', '⚠️');
+          return;
+        }
+      }
       const btn = document.getElementById('btn-submit-order');
       btn.disabled = true;
       btn.innerText = 'Procesando tu pedido de forma segura... 🔒';
@@ -1546,7 +1584,7 @@
         const warnBox = document.getElementById('suc-mp-warning');
         redirNotice.classList.add('hidden');
 
-        if (safePay) {
+        if (safePay && selectedPayMethod === 'mercadopago') {
           mpBtn.href = safePay;
           mpBtn.classList.remove('hidden');
         } else {

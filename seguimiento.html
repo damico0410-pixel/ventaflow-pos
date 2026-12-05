@@ -941,8 +941,13 @@
         if (o.payment_status !== 'paid' && o.payment_status !== 'cancelled') {
           let anyPay = false;
           const mpBtn = document.getElementById('btn-pay-mp');
+          const mpLbl = document.getElementById('btn-pay-mp-label');
           if (currentMpLink || s.mp_enabled) {
             mpBtn.classList.remove('hidden');
+            if (mpLbl) {
+              const hasTrDisc = (o.payment_method === 'transfer' || o.payment_method === 'cash') && String(o.discount_label || '').toLowerCase().includes('transferencia');
+              mpLbl.innerText = hasTrDisc ? 'Cambiar a Mercado Pago (sin desc. transferencia)' : 'Pagar Ahora con Mercado Pago';
+            }
             anyPay = true;
           } else {
             mpBtn.classList.add('hidden');

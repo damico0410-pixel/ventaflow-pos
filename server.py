@@ -631,14 +631,22 @@ def restock_order_items(conn, user_id, items_json_str):
     except Exception:
         items = []
     for item in items:
+        pid_hint = str(item.get('productId') or item.get('product_id') or '').strip()
         pname = (item.get('productName') or '').strip()
-        base_name = pname.split(' (')[0].strip()
+        base_name = pname.split(' [')[0].split(' (')[0].strip()
         variant_sel = (item.get('variantName') or '').strip()
         qty = max(1, int(item.get('quantity') or 1))
-        prod = conn.execute(
-            'SELECT id, stock, variants_json FROM products WHERE user_id = ? AND (lower(name) = ? OR lower(name) = ?)',
-            (user_id, pname.lower(), base_name.lower())
-        ).fetchone()
+        prod = None
+        if pid_hint:
+            prod = conn.execute(
+                'SELECT id, stock, variants_json FROM products WHERE user_id = ? AND id = ?',
+                (user_id, pid_hint)
+            ).fetchone()
+        if not prod and base_name:
+            prod = conn.execute(
+                'SELECT id, stock, variants_json FROM products WHERE user_id = ? AND (lower(name) = ? OR lower(name) = ?)',
+                (user_id, pname.lower(), base_name.lower())
+            ).fetchone()
         if prod:
             try:
                 vlist = json.loads(prod['variants_json'] or '[]')
@@ -3199,22 +3207,24 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 apply_cost = bool(body.get('apply_to_cost'))
 
                 if cat and cat != 'ALL':
-                    prods = conn.execute('SELECT id, price, cost_price FROM products WHERE user_id = ? AND category = ?', (user['id'], cat)).fetchall()
+                    prods = conn.execute('SELECT id, price, compare_price, wholesale_price, cost_price FROM products WHERE user_id = ? AND category = ?', (user['id'], cat)).fetchall()
                 else:
-                    prods = conn.execute('SELECT id, price, cost_price FROM products WHERE user_id = ?', (user['id'],)).fetchall()
+                    prods = conn.execute('SELECT id, price, compare_price, wholesale_price, cost_price FROM products WHERE user_id = ?', (user['id'],)).fetchall()
+
+                def _scale_val(v):
+                    raw_v = max(0.0, float(v or 0) * factor)
+                    return (round(raw_v / round_to) * round_to) if round_to > 1 else round(raw_v, 2)
 
                 factor = 1.0 + (pct / 100.0)
                 for p in prods:
-                    np = max(0.0, float(p['price'] or 0) * factor)
-                    nc = max(0.0, float(p['cost_price'] or 0) * factor) if apply_cost else float(p['cost_price'] or 0)
-                    if round_to > 1:
-                        np = round(np / round_to) * round_to
-                        if apply_cost:
-                            nc = round(nc / round_to) * round_to
-                    else:
-                        np = round(np, 2)
-                        nc = round(nc, 2)
-                    conn.execute('UPDATE products SET price = ?, cost_price = ? WHERE id = ? AND user_id = ?', (np, nc, p['id'], user['id']))
+                    np = _scale_val(p['price'])
+                    ncomp = _scale_val(p['compare_price']) if float(p['compare_price'] or 0) > 0 else 0.0
+                    nwh = _scale_val(p['wholesale_price']) if float(p['wholesale_price'] or 0) > 0 else 0.0
+                    nc = _scale_val(p['cost_price']) if apply_cost else round(float(p['cost_price'] or 0), 2)
+                    conn.execute(
+                        'UPDATE products SET price = ?, compare_price = ?, wholesale_price = ?, cost_price = ? WHERE id = ? AND user_id = ?',
+                        (np, ncomp, nwh, nc, p['id'], user['id'])
+                    )
                 conn.commit()
                 updated_prods = conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()
                 self.send_json(200, {'updated_count': len(prods), 'products': [dict(x) for x in updated_prods]})
@@ -3350,18 +3360,25 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     for item in items:
                         if not isinstance(item, dict):
                             continue
+                        pid_hint = str(item.get('productId') or item.get('product_id') or '').strip()[:40]
                         pname = (item.get('productName') or '').strip()[:140]
-                        base_name = pname.split(' (')[0].strip()
+                        base_name = pname.split(' [')[0].split(' (')[0].strip()
                         variant_sel = (item.get('variantName') or '').strip()[:60]
                         qty = max(1, min(9999, int(item.get('quantity') or 1)))
-                        prod = conn.execute(
-                            'SELECT id, stock, cost_price, variants_json FROM products WHERE user_id = ? AND (lower(name) = ? OR lower(name) = ?)',
-                            (user['id'], pname.lower(), base_name.lower())
-                        ).fetchone()
+                        prod = None
+                        if pid_hint:
+                            prod = conn.execute('SELECT id, stock, cost_price, variants_json FROM products WHERE user_id = ? AND id = ?', (user['id'], pid_hint)).fetchone()
+                        if not prod and base_name:
+                            prod = conn.execute(
+                                'SELECT id, stock, cost_price, variants_json FROM products WHERE user_id = ? AND (lower(name) = ? OR lower(name) = ?)',
+                                (user['id'], pname.lower(), base_name.lower())
+                            ).fetchone()
                         unit_cost = float(prod['cost_price']) if prod else max(0.0, float(item.get('unitCost') or 0))
                         cost_sub = unit_cost * qty
                         total_cost += cost_sub
                         enriched = dict(item)
+                        if prod:
+                            enriched['productId'] = prod['id']
                         enriched['unitCost'] = unit_cost
                         enriched['costSubtotal'] = cost_sub
                         enriched_items.append(enriched)
@@ -3422,7 +3439,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     conn.commit()
 
                 mp_link_auto = ''
-                if pay_status != 'paid' and profile and order_total > 0:
+                if pay_status != 'paid' and payment_method == 'mercadopago' and profile and order_total > 0:
                     mp_tok_pos = decrypt_secret(profile['mp_access_token'], conn)
                     if mp_tok_pos:
                         base_url = self.get_base_url(conn)
@@ -3650,6 +3667,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 new_subtotal = sum(float(r['subtotal'] or 0) for r in rows)
                 new_disc = sum(float(r['discount_amount'] or 0) for r in rows)
+                merged_lbls = []
+                for r in rows:
+                    dl = str(r['discount_label'] or '').strip()
+                    if dl and dl not in merged_lbls:
+                        merged_lbls.append(dl)
+                new_disc_lbl = ' + '.join(merged_lbls)[:80]
                 # Cobra UN SOLO envío (el mayor entre los pedidos combinados)
                 new_ship = max(float(r['shipping_cost'] or 0) for r in rows)
                 new_tax = sum(float(r['tax_amount'] or 0) for r in rows)
@@ -3662,13 +3685,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 conn.execute(
                     '''UPDATE orders
-                       SET items_json = ?, subtotal = ?, discount_amount = ?, shipping_cost = ?,
+                       SET items_json = ?, subtotal = ?, discount_amount = ?, discount_label = ?, shipping_cost = ?,
                            tax_amount = ?, total = ?, total_cost = ?, net_profit = ?,
                            payment_status = ?, mp_payment_link = '', timeline_json = ?
                        WHERE id = ? AND user_id = ?''',
                     (
                         json.dumps(merged_items, ensure_ascii=False),
-                        new_subtotal, new_disc, new_ship, new_tax, new_total, new_cost, new_profit,
+                        new_subtotal, new_disc, new_disc_lbl, new_ship, new_tax, new_total, new_cost, new_profit,
                         'paid' if all_paid else 'pending', new_tl, primary['id'], user['id']
                     )
                 )
@@ -3782,19 +3805,49 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if not order:
                     self.send_json(404, {'error': 'Pedido no encontrado'})
                     return
-                if order['payment_status'] == 'paid':
-                    self.send_json(400, {'error': 'Este pedido ya figura como abonado.'})
+                if order['payment_status'] == 'paid' or order['dispatch_status'] == 'cancelled':
+                    self.send_json(400, {'error': 'Este pedido ya figura como abonado o cerrado.'})
                     return
                 if order['mp_payment_link']:
                     self.send_json(200, {'payment_link': order['mp_payment_link']})
                     return
                 profile = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (order['user_id'],)).fetchone()
                 mp_token = decrypt_secret(profile['mp_access_token'], conn) if profile else ''
-                if not mp_token:
-                    if profile and profile['external_pay_link']:
-                        self.send_json(200, {'payment_link': profile['external_pay_link']})
-                        return
+                ext_link_cfg = (profile['external_pay_link'] or '').strip() if profile else ''
+                if not mp_token and not ext_link_cfg:
                     self.send_json(400, {'error': 'La tienda aún no tiene Mercado Pago vinculado para cobro automático.'})
+                    return
+                # Si el pedido tenía descuento exclusivo por Transferencia/Efectivo y el comprador decide abonar con Mercado Pago,
+                # se revierte únicamente el descuento por transferencia (conservando promos 2x1/3x2/% y cupones).
+                m_tr = re.search(r'Desc\.\s*Transferencia\s*\(-([0-9.]+)%\)', str(order['discount_label'] or ''), re.IGNORECASE)
+                if order['payment_method'] in ('transfer', 'cash') and m_tr:
+                    tr_pct_old = float(m_tr.group(1) or 0)
+                    if 0 < tr_pct_old < 100:
+                        sub_o = float(order['subtotal'] or 0)
+                        curr_net = max(0.0, sub_o - float(order['discount_amount'] or 0))
+                        restored_net = min(sub_o, round(curr_net / (1.0 - (tr_pct_old / 100.0)), 2))
+                        new_disc_o = max(0.0, round(sub_o - restored_net, 2))
+                        parts_lbl = [p.strip() for p in str(order['discount_label'] or '').split('+') if 'transferencia' not in p.lower() and p.strip()]
+                        new_lbl_o = ' + '.join(parts_lbl)[:80]
+                        free_min_o = float(profile['free_shipping_min'] or 0) if profile else 0.0
+                        if order['delivery_method'] == 'pickup' or (free_min_o > 0 and restored_net >= free_min_o):
+                            new_ship_o = 0.0
+                        elif profile:
+                            new_ship_o = compute_zone_shipping_rate(profile, order['delivery_method'], order['customer_province'] or '', order['customer_postal_code'] or '')
+                        else:
+                            new_ship_o = float(order['shipping_cost'] or 0)
+                        tax_r_o = max(0.0, float(profile['tax_rate'] or 0)) if profile else 0.0
+                        new_tax_o = round(restored_net * (tax_r_o / 100.0), 2) if tax_r_o > 0 else 0.0
+                        new_tot_o = round(restored_net + new_ship_o + new_tax_o, 2)
+                        new_prof_o = restored_net - float(order['total_cost'] or 0)
+                        conn.execute(
+                            "UPDATE orders SET payment_method = 'mercadopago', discount_amount = ?, discount_label = ?, shipping_cost = ?, tax_amount = ?, total = ?, net_profit = ? WHERE id = ?",
+                            (new_disc_o, new_lbl_o, new_ship_o, new_tax_o, new_tot_o, new_prof_o, order['id'])
+                        )
+                        conn.commit()
+                        order = conn.execute('SELECT * FROM orders WHERE id = ?', (order['id'],)).fetchone()
+                if not mp_token:
+                    self.send_json(200, {'payment_link': ext_link_cfg})
                     return
                 base_url = self.get_base_url(conn)
                 pref_payload = {
@@ -3992,7 +4045,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         uprice = float(prod['price'])
                         w_min = int(prod['wholesale_min_qty'] or 0) if 'wholesale_min_qty' in prod.keys() else 0
                         w_price = float(prod['wholesale_price'] or 0) if 'wholesale_price' in prod.keys() else 0.0
-                        is_wholesale = (w_min > 0 and w_price > 0 and qty >= w_min)
+                        is_wholesale = (w_min > 0 and 0 < w_price < uprice and qty >= w_min)
                         if is_wholesale:
                             uprice = w_price
                         ucost = float(prod['cost_price'] or 0)
@@ -4004,6 +4057,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         subtotal += sub
                         total_cost += csub
                         enriched_items.append({
+                            'productId': prod['id'],
                             'productName': display_name,
                             'variantName': vname,
                             'unitPrice': uprice,
@@ -4087,7 +4141,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 mp_link = ''
                 mp_warning = ''
                 mp_token = decrypt_secret(profile['mp_access_token'], conn)
-                if mp_token and grand_total > 0:
+                if payment_method == 'mercadopago' and mp_token and grand_total > 0:
                     base_url = self.get_base_url(conn)
                     summary_parts = [f"{it['quantity']}x {it['productName']}" for it in enriched_items[:5]]
                     if discount_amount > 0:

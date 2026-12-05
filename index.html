@@ -557,7 +557,7 @@
               <span class="font-bold text-slate-800 block uppercase tracking-wider">3. Medio de Cobro &amp; Notas</span>
               <p class="text-[10px] text-slate-400 mt-0.5">Elige estado del pago y medio preferido.</p>
             </div>
-            <select id="sale-payment-method" onchange="saveSaleDraft()" class="px-2.5 py-1.5 bg-purple-50 border border-purple-200 rounded-xl font-bold text-[11px] text-purple-900 shrink-0">
+            <select id="sale-payment-method" onchange="updateTotals(); saveSaleDraft();" class="px-2.5 py-1.5 bg-purple-50 border border-purple-200 rounded-xl font-bold text-[11px] text-purple-900 shrink-0">
               <option value="mercadopago">💳 Mercado Pago</option>
               <option value="transfer">🏦 Transferencia</option>
               <option value="cash">💵 Efectivo</option>
@@ -1112,7 +1112,10 @@
 
             <!-- Promo Automática en Tienda Online + API Oficial Correo Argentino MiCorreo -->
             <div class="p-3 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2">
-              <label class="font-extrabold text-violet-950 block text-[11px]">🔥 Promoción Automática en Carrito Web (se descuenta sola en Mercado Pago)</label>
+              <div class="flex items-center justify-between gap-2">
+                <label class="font-extrabold text-violet-950 block text-[11px]">🔥 Promoción Automática en Carrito Web (se descuenta sola en Mercado Pago)</label>
+                <button type="button" onclick="openCouponsModal()" class="px-2.5 py-1 rounded-xl bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 font-extrabold text-[10px] shrink-0">🎟️ Cupones</button>
+              </div>
               <div class="grid grid-cols-3 gap-2">
                 <select id="setting-auto-promo-type" class="col-span-2 px-2.5 py-2 bg-white border border-violet-200 rounded-xl font-bold text-[11px] text-slate-800">
                   <option value="none">Sin promo general activa</option>
@@ -3222,18 +3225,37 @@
       }
     }
 
+    function getPosItemUnitPrice(item) {
+      const base = Number(item.basePrice ?? item.unitPrice ?? 0);
+      const wMin = Number(item.wholesaleMin || 0);
+      const wPrice = Number(item.wholesalePrice || 0);
+      if (wMin > 0 && wPrice > 0 && wPrice < base && Number(item.quantity || 0) >= wMin) return wPrice;
+      return base;
+    }
+
     function addProductToCart(prod, variantName = '') {
       const displayName = variantName ? `${prod.name} (${variantName})` : prod.name;
       const existing = state.currentCart.find(i => i.productName.toLowerCase() === displayName.toLowerCase());
-      if (existing) existing.quantity += 1;
-      else state.currentCart.push({
-        id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
-        productName: displayName,
-        variantName: variantName || '',
-        unitPrice: Number(prod.price),
-        unitCost: Number(prod.cost_price) || 0,
-        quantity: 1
-      });
+      if (existing) {
+        existing.quantity += 1;
+        existing.unitPrice = getPosItemUnitPrice(existing);
+      } else {
+        const baseP = Number(prod.price) || 0;
+        const itemObj = {
+          id: 'c_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5),
+          productId: prod.id || '',
+          productName: displayName,
+          variantName: variantName || '',
+          basePrice: baseP,
+          wholesaleMin: Number(prod.wholesale_min_qty || 0),
+          wholesalePrice: Number(prod.wholesale_price || 0),
+          unitPrice: baseP,
+          unitCost: Number(prod.cost_price) || 0,
+          quantity: 1
+        };
+        itemObj.unitPrice = getPosItemUnitPrice(itemObj);
+        state.currentCart.push(itemObj);
+      }
       renderCart();
       updateTotals();
     }
@@ -3280,6 +3302,7 @@
     function changeCartQty(idx, delta) {
       state.currentCart[idx].quantity += delta;
       if (state.currentCart[idx].quantity <= 0) state.currentCart.splice(idx, 1);
+      else state.currentCart[idx].unitPrice = getPosItemUnitPrice(state.currentCart[idx]);
       renderCart();
       updateTotals();
     }
@@ -3292,30 +3315,48 @@
         saveSaleDraft();
         return;
       }
-      container.innerHTML = state.currentCart.map((item, idx) => `
+      container.innerHTML = state.currentCart.map((item, idx) => {
+        const effP = getPosItemUnitPrice(item);
+        item.unitPrice = effP;
+        const baseP = Number(item.basePrice ?? effP);
+        const isWh = effP < baseP;
+        return `
         <div class="flex items-center justify-between py-1.5 border-b border-purple-50 last:border-0 text-xs">
           <div class="flex-1 min-w-0 pr-2">
             <p class="font-bold text-slate-800 truncate">${esc(item.productName)}</p>
-            <p class="text-[11px] text-purple-500">${esc(formatCurrency(item.unitPrice))} c/u</p>
+            <p class="text-[11px] text-purple-500">${esc(formatCurrency(effP))} c/u ${isWh ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 font-extrabold text-[9px]">Mayorista</span>' : ''}</p>
           </div>
           <div class="flex items-center gap-2 bg-purple-50/80 px-2.5 py-1 rounded-xl border border-purple-100 shrink-0">
             <button onclick="changeCartQty(${idx}, -1)" class="w-5 h-5 font-bold text-slate-600">-</button>
             <span class="font-bold w-4 text-center">${Number(item.quantity)}</span>
             <button onclick="changeCartQty(${idx}, 1)" class="w-5 h-5 font-bold text-purple-600">+</button>
           </div>
-          <div class="w-20 text-right font-black text-slate-800 shrink-0">${esc(formatCurrency(item.unitPrice * item.quantity))}</div>
+          <div class="w-20 text-right font-black text-slate-800 shrink-0">${esc(formatCurrency(effP * item.quantity))}</div>
         </div>
-      `).join('');
+      `;}).join('');
       document.getElementById('btn-emit').disabled = false;
       saveSaleDraft();
     }
 
+    function syncPromoChipHighlight() {
+      const activeKey = state.activeDiscount?.chipKey || '';
+      ['2x1', '3x2', 'pct10', 'pct15', 'pct20'].forEach(k => {
+        const btn = document.getElementById(`btn-promo-${k}`);
+        if (!btn) return;
+        btn.className = activeKey === k
+          ? 'promo-chip px-2.5 py-1 rounded-xl text-[11px] font-extrabold border-2 border-purple-700 bg-purple-700 text-white shadow-sm'
+          : 'promo-chip px-2.5 py-1 rounded-xl text-[11px] font-bold border border-purple-200 bg-purple-50 text-purple-800';
+      });
+    }
+
     function applyPromoOrDiscount(type) {
-      if (type === '2x1') state.activeDiscount = { type: '2x1', label: 'Promo 2x1 🎁', value: 0 };
-      else if (type === '3x2') state.activeDiscount = { type: '3x2', label: 'Promo 3x2 🎉', value: 0 };
-      else if (type === 'pct10') state.activeDiscount = { type: 'percent', label: 'Desc. -10%', value: 10 };
-      else if (type === 'pct15') state.activeDiscount = { type: 'percent', label: 'Desc. -15%', value: 15 };
-      else if (type === 'pct20') state.activeDiscount = { type: 'percent', label: 'Desc. -20%', value: 20 };
+      if (state.activeDiscount?.chipKey === type) {
+        state.activeDiscount = null;
+      } else if (type === '2x1') state.activeDiscount = { chipKey: '2x1', type: '2x1', label: 'Promo 2x1 🎁', value: 0 };
+      else if (type === '3x2') state.activeDiscount = { chipKey: '3x2', type: '3x2', label: 'Promo 3x2 🎉', value: 0 };
+      else if (type === 'pct10') state.activeDiscount = { chipKey: 'pct10', type: 'percent', label: 'Desc. -10%', value: 10 };
+      else if (type === 'pct15') state.activeDiscount = { chipKey: 'pct15', type: 'percent', label: 'Desc. -15%', value: 15 };
+      else if (type === 'pct20') state.activeDiscount = { chipKey: 'pct20', type: 'percent', label: 'Desc. -20%', value: 20 };
       updateTotals();
     }
 
@@ -3334,31 +3375,64 @@
       const type = document.getElementById('custom-discount-type').value;
       const val = parseFloat(document.getElementById('custom-discount-val').value);
       if (isNaN(val) || val <= 0) { alert('Valor inválido'); return; }
-      state.activeDiscount = { type, label: `${name} (${type === 'percent' ? '-' + val + '%' : '-' + formatCurrency(val)})`, value: val };
+      state.activeDiscount = { chipKey: 'custom', type, label: `${name} (${type === 'percent' ? '-' + val + '%' : '-' + formatCurrency(val)})`, value: val };
       closeCustomDiscountModal();
       updateTotals();
     }
 
     function calculateDiscount(subtotal, cart) {
-      if (!state.activeDiscount || !cart.length || subtotal <= 0) return { amount: 0, label: '' };
-      const d = state.activeDiscount;
-      if (d.type === '2x1' || d.type === '3x2') {
-        const units = [];
-        cart.forEach(i => { for (let k = 0; k < i.quantity; k++) units.push(i.unitPrice); });
-        units.sort((a, b) => a - b);
-        const div = d.type === '2x1' ? 2 : 3;
-        const free = Math.floor(units.length / div);
-        let amount = 0;
-        for (let i = 0; i < free; i++) amount += units[i];
-        return { amount, label: `${d.label} (${free} s/cargo)` };
+      if (!cart.length || subtotal <= 0) return { amount: 0, label: '', hint: '' };
+      let amount = 0;
+      const parts = [];
+      let hint = '';
+
+      if (state.activeDiscount) {
+        const d = state.activeDiscount;
+        if (d.type === '2x1' || d.type === '3x2') {
+          const units = [];
+          cart.forEach(i => {
+            const up = getPosItemUnitPrice(i);
+            for (let k = 0; k < i.quantity; k++) units.push(up);
+          });
+          units.sort((a, b) => a - b);
+          const div = d.type === '2x1' ? 2 : 3;
+          const free = Math.floor(units.length / div);
+          if (free > 0) {
+            let pAmt = 0;
+            for (let i = 0; i < free; i++) pAmt += units[i];
+            amount += pAmt;
+            parts.push(`${d.label} (${free} s/cargo)`);
+          } else {
+            const missing = div - units.length;
+            hint = `${d.label} (falta ${missing} unid.)`;
+          }
+        } else if (d.type === 'percent') {
+          const pAmt = Math.round(subtotal * (Math.min(100, d.value) / 100) * 100) / 100;
+          amount += pAmt;
+          parts.push(d.label);
+        } else if (d.type === 'fixed') {
+          const pAmt = Math.min(subtotal, d.value);
+          amount += pAmt;
+          parts.push(d.label);
+        }
       }
-      if (d.type === 'percent') return { amount: Math.round(subtotal * (Math.min(100, d.value) / 100)), label: d.label };
-      if (d.type === 'fixed') return { amount: Math.min(subtotal, d.value), label: d.label };
-      return { amount: 0, label: '' };
+
+      // Descuento automático por Transferencia / Efectivo si la tienda lo tiene configurado
+      const payMethod = document.getElementById('sale-payment-method')?.value || 'mercadopago';
+      const trPct = Number(state.profile?.transfer_discount_pct || 0);
+      if ((payMethod === 'transfer' || payMethod === 'cash') && trPct > 0) {
+        const afterPromo = Math.max(0, subtotal - amount);
+        const tAmt = Math.round(afterPromo * (trPct / 100) * 100) / 100;
+        if (tAmt > 0) {
+          amount = Math.round((amount + tAmt) * 100) / 100;
+          parts.push(`Desc. Transferencia (-${trPct}%)`);
+        }
+      }
+      return { amount: Math.min(subtotal, amount), label: parts.join(' + '), hint };
     }
 
     function getComputedSaleTotals() {
-      const subtotal = state.currentCart.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
+      const subtotal = state.currentCart.reduce((s, i) => s + getPosItemUnitPrice(i) * i.quantity, 0);
       const disc = calculateDiscount(subtotal, state.currentCart);
       const afterDisc = Math.max(0, subtotal - disc.amount);
       let ship = Math.max(0, parseFloat(document.getElementById('sale-shipping-cost')?.value) || 0);
@@ -3373,6 +3447,7 @@
     }
 
     function updateTotals() {
+      syncPromoChipHighlight();
       const { subtotal, disc, ship, tax, total } = getComputedSaleTotals();
       document.getElementById('subtotal-display').innerText = formatCurrency(subtotal);
       document.getElementById('row-discount-display').classList.toggle('hidden', disc.amount <= 0);
@@ -3391,9 +3466,10 @@
         document.getElementById('tax-amount-display').innerText = formatCurrency(tax);
       }
 
-      document.getElementById('active-discount-badge').innerText = disc.label;
-      document.getElementById('active-discount-badge').classList.toggle('hidden', disc.amount <= 0);
-      document.getElementById('btn-clear-discount').classList.toggle('hidden', disc.amount <= 0);
+      const badgeText = disc.label || disc.hint || '';
+      document.getElementById('active-discount-badge').innerText = badgeText;
+      document.getElementById('active-discount-badge').classList.toggle('hidden', !badgeText);
+      document.getElementById('btn-clear-discount').classList.toggle('hidden', !state.activeDiscount);
       document.getElementById('total-grand').innerText = formatCurrency(total);
     }
 
@@ -3426,14 +3502,19 @@
         customer_province: rawProv,
         branch_name: rawBranch,
         customer_handle: document.getElementById('client-handle').value.trim(),
-        items: state.currentCart.map(i => ({
-          productName: i.productName,
-          variantName: i.variantName || '',
-          unitPrice: i.unitPrice,
-          unitCost: i.unitCost || 0,
-          quantity: i.quantity,
-          subtotal: i.unitPrice * i.quantity
-        })),
+        items: state.currentCart.map(i => {
+          const effP = getPosItemUnitPrice(i);
+          const isWh = effP < Number(i.basePrice ?? effP);
+          return {
+            productId: i.productId || '',
+            productName: isWh ? `${i.productName} [Mayorista ${i.wholesaleMin}+]` : i.productName,
+            variantName: i.variantName || '',
+            unitPrice: effP,
+            unitCost: i.unitCost || 0,
+            quantity: i.quantity,
+            subtotal: effP * i.quantity
+          };
+        }),
         subtotal,
         discount_amount: disc.amount,
         discount_label: disc.label,
@@ -5266,6 +5347,15 @@
     }
 
     async function saveCouponsModal() {
+      const pendingCode = (document.getElementById('new-coupon-code')?.value || '').trim().toUpperCase().replace(/[^A-Z0-9\-_]/g, '');
+      const pendingPct = parseFloat(document.getElementById('new-coupon-pct')?.value);
+      if (pendingCode && !isNaN(pendingPct) && pendingPct > 0 && pendingPct <= 90) {
+        couponsDraft = couponsDraft.filter(x => x.code !== pendingCode);
+        couponsDraft.unshift({ code: pendingCode, pct: pendingPct, active: true });
+        document.getElementById('new-coupon-code').value = '';
+        document.getElementById('new-coupon-pct').value = '';
+        renderCouponsList();
+      }
       try {
         const res = await api('/api/store/profile', {
           method: 'PUT',
