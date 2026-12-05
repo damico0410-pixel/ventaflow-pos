@@ -946,6 +946,8 @@ def init_db():
         "ALTER TABLE store_profiles ADD COLUMN shipping_patagonia_rate REAL DEFAULT 0",
         "ALTER TABLE store_profiles ADD COLUMN auto_promo_type TEXT DEFAULT 'none'",
         "ALTER TABLE store_profiles ADD COLUMN auto_promo_pct REAL DEFAULT 0",
+        "ALTER TABLE store_profiles ADD COLUMN wholesale_cart_min_qty INTEGER DEFAULT 0",
+        "ALTER TABLE store_profiles ADD COLUMN wholesale_cart_min_amount REAL DEFAULT 0",
         "ALTER TABLE store_profiles ADD COLUMN ca_api_user TEXT DEFAULT ''",
         "ALTER TABLE store_profiles ADD COLUMN ca_api_pass TEXT DEFAULT ''",
         "ALTER TABLE store_profiles ADD COLUMN ca_agreement TEXT DEFAULT ''",
@@ -2792,6 +2794,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'transfer_discount_pct': float(profile['transfer_discount_pct'] or 0),
                         'auto_promo_type': (profile['auto_promo_type'] or 'none') if 'auto_promo_type' in profile.keys() else 'none',
                         'auto_promo_pct': float(profile['auto_promo_pct'] or 0) if 'auto_promo_pct' in profile.keys() else 0.0,
+                        'wholesale_cart_min_qty': int(profile['wholesale_cart_min_qty'] or 0) if 'wholesale_cart_min_qty' in profile.keys() else 0,
+                        'wholesale_cart_min_amount': float(profile['wholesale_cart_min_amount'] or 0) if 'wholesale_cart_min_amount' in profile.keys() else 0.0,
                         'has_coupons': has_coupons,
                         'shipping_local_rate': float(profile['shipping_local_rate'] or 0),
                         'shipping_regional_rate': float(profile['shipping_regional_rate'] or 0),
@@ -3587,6 +3591,28 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.commit()
                 prod = conn.execute('SELECT * FROM products WHERE id = ?', (pid,)).fetchone()
                 self.send_json(201, {'product': dict(prod)})
+            finally:
+                conn.close()
+            return
+
+        if path == '/api/categories/rename':
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn, owner_only=True)
+                if not user:
+                    return
+                old_cat = (body.get('old_name') or '').strip()[:60]
+                new_cat = (body.get('new_name') or '').strip()[:60]
+                if not old_cat or not new_cat:
+                    self.send_json(400, {'error': 'Ingresa el nombre actual y el nuevo nombre de la categoría.'})
+                    return
+                cur_cat = conn.execute(
+                    'UPDATE products SET category = ? WHERE user_id = ? AND lower(trim(category)) = ?',
+                    (new_cat, user['id'], old_cat.lower())
+                )
+                conn.commit()
+                updated_prods = conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()
+                self.send_json(200, {'updated_count': cur_cat.rowcount, 'products': [dict(x) for x in updated_prods]})
             finally:
                 conn.close()
             return
@@ -4430,6 +4456,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 with get_merchant_order_lock(owner['id']):
                     profile = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (owner['id'],)).fetchone()
+                    w_cart_min_q = int(profile['wholesale_cart_min_qty'] or 0) if 'wholesale_cart_min_qty' in profile.keys() else 0
+                    total_cart_units = sum(max(0, int(ri.get('quantity') or 0)) for ri in req_items if isinstance(ri, dict))
+                    cart_wholesale_unlocked = (w_cart_min_q > 0 and total_cart_units >= w_cart_min_q)
                     enriched_items = []
                     subtotal = 0.0
                     total_cost = 0.0
@@ -4494,13 +4523,17 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         uprice = float(prod['price'])
                         w_min = int(prod['wholesale_min_qty'] or 0) if 'wholesale_min_qty' in prod.keys() else 0
                         w_price = float(prod['wholesale_price'] or 0) if 'wholesale_price' in prod.keys() else 0.0
-                        is_wholesale = (w_min > 0 and 0 < w_price < uprice and qty >= w_min)
+                        is_item_wh = (w_min > 0 and 0 < w_price < uprice and qty >= w_min)
+                        is_surtido_wh = (cart_wholesale_unlocked and 0 < w_price < uprice)
+                        is_wholesale = is_item_wh or is_surtido_wh
                         if is_wholesale:
                             uprice = w_price
                         ucost = float(prod['cost_price'] or 0)
                         display_name = f"{prod['name']} ({vname})" if vname else prod['name']
-                        if is_wholesale:
+                        if is_item_wh:
                             display_name += f" [Mayorista {w_min}+]"
+                        elif is_surtido_wh:
+                            display_name += f" [Mayorista Surtido]"
                         sub = uprice * qty
                         csub = ucost * qty
                         subtotal += sub
@@ -5220,6 +5253,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     body['auto_promo_type'] = apt if apt in ('none', '2x1', '3x2', 'pct') else 'none'
                 if 'auto_promo_pct' in body:
                     body['auto_promo_pct'] = max(0.0, min(90.0, float(body['auto_promo_pct'] or 0)))
+                if 'wholesale_cart_min_qty' in body:
+                    body['wholesale_cart_min_qty'] = max(0, int(body['wholesale_cart_min_qty'] or 0))
+                if 'wholesale_cart_min_amount' in body:
+                    body['wholesale_cart_min_amount'] = max(0.0, float(body['wholesale_cart_min_amount'] or 0))
 
                 if 'coupons' in body and isinstance(body['coupons'], list):
                     clean_coupons = []
@@ -5235,7 +5272,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'custom_color', 'business_mode', 'phone', 'address', 'origin_postal_code', 'origin_province',
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol',
                     'tax_label', 'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link',
-                    'cash_on_delivery', 'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct', 'coupons_json',
+                    'cash_on_delivery', 'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct',
+                    'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'coupons_json',
                     'shipping_local_rate', 'shipping_regional_rate', 'shipping_patagonia_rate', 'shipping_flat_rate',
                     'shipping_branch_rate', 'free_shipping_min',
                     'allow_pickup', 'next_folio_number', 'receipt_footer_message', 'mp_access_token',

@@ -141,11 +141,14 @@
         <div id="trust-pills" class="flex flex-wrap gap-2 text-xs font-medium text-white/90 shrink-0"></div>
       </section>
 
-      <!-- Categories + Sort Bar -->
+      <!-- Categories + Wholesale Toggle + Sort Bar -->
       <section class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div id="st-categories" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 text-xs sm:text-sm"></div>
 
-        <div class="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+        <div class="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
+          <button type="button" id="btn-toggle-wholesale-mode" onclick="toggleWholesaleViewMode()" class="hidden px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-extrabold transition-all shadow-sm">
+            📦 Ver Precios Mayoristas
+          </button>
           <span id="st-results-count" class="text-xs font-medium text-slate-500">0 productos</span>
           <select id="st-sort" onchange="renderStoreProducts()" class="px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:outline-none shadow-sm">
             <option value="default">Ordenar: Destacados</option>
@@ -252,7 +255,21 @@
             <span id="pdm-price" class="text-2xl font-black st-text">$ 0</span>
             <span id="pdm-compare" class="hidden text-sm text-slate-400 line-through font-semibold">$ 0</span>
           </div>
-          <div id="pdm-wholesale-badge" class="hidden inline-block px-3 py-1 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-extrabold"></div>
+          <div id="pdm-wholesale-badge" class="hidden p-3 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+            <div class="grid grid-cols-2 gap-2 text-center">
+              <div class="p-2 rounded-xl bg-white border border-slate-200">
+                <span class="text-[10px] font-bold uppercase text-slate-400 block">Precio Normal</span>
+                <span id="pdm-cmp-retail" class="text-sm font-extrabold text-slate-800">$ 0</span>
+              </div>
+              <div class="p-2 rounded-xl bg-amber-100/80 border border-amber-300">
+                <span id="pdm-cmp-wh-lbl" class="text-[10px] font-extrabold uppercase text-amber-900 block">Mayorista</span>
+                <span id="pdm-cmp-wh" class="text-sm font-black text-amber-950">$ 0</span>
+              </div>
+            </div>
+            <button type="button" id="pdm-wh-pack-btn" onclick="quickAddWholesalePack()" class="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold text-xs shadow-sm">
+              📦 Agregar Pack Mayorista
+            </button>
+          </div>
           <p id="pdm-stock" class="text-xs font-bold text-emerald-700"></p>
           <p id="pdm-desc" class="text-sm text-slate-600 leading-relaxed"></p>
 
@@ -322,6 +339,11 @@
             <button type="button" onclick="closeCheckoutDrawer()" class="text-xs font-bold st-text hover:underline">+ Seguir mirando</button>
           </div>
           <div id="cart-items-list" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Wholesale Surtido Progress Bar -->
+        <div id="wh-surtido-progress" class="hidden p-3.5 bg-amber-50 border border-amber-200 rounded-2xl space-y-1.5">
+          <p id="wh-surtido-text" class="text-xs font-extrabold text-amber-950 text-center"></p>
         </div>
 
         <!-- Free Shipping Progress Bar -->
@@ -543,6 +565,7 @@
     let selectedDelivery = 'delivery';
     let selectedPayMethod = 'mercadopago';
     let appliedCoupon = null;
+    let wholesaleViewMode = new URLSearchParams(window.location.search).get('mayorista') === '1';
 
     // Quick-View state
     let detailProduct = null;
@@ -716,7 +739,15 @@
         else if (store.auto_promo_type === 'pct' && Number(store.auto_promo_pct) > 0) promoParts.push(`-${Number(store.auto_promo_pct)}% OFF AUTOMÁTICO EN TODA LA TIENDA`);
         if (Number(store.free_shipping_min) > 0) promoParts.push(`Envío gratis superando ${fmt(store.free_shipping_min)}`);
         else if (Number(store.shipping_branch_rate) > 0) promoParts.push(`Envíos a Sucursal Correo Argentino (${fmt(store.shipping_branch_rate)}) y Domicilio`);
+        if (Number(store.wholesale_cart_min_qty) > 0) promoParts.push(`Mayorista Surtido desde ${Number(store.wholesale_cart_min_qty)} unid.`);
         if (promoParts.length) promoTxt.innerText = promoParts.join(' · ');
+
+        const hasAnyWholesale = products.some(p => Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < Number(p.price)) || Number(store.wholesale_cart_min_qty) > 0;
+        const whBtn = document.getElementById('btn-toggle-wholesale-mode');
+        if (whBtn) {
+          whBtn.classList.toggle('hidden', !hasAnyWholesale);
+          syncWholesaleModeBtn();
+        }
 
         // Trust pills
         const pills = [];
@@ -949,6 +980,24 @@
       updateCartBar();
     }
 
+    function toggleWholesaleViewMode() {
+      wholesaleViewMode = !wholesaleViewMode;
+      syncWholesaleModeBtn();
+      renderStoreProducts();
+    }
+
+    function syncWholesaleModeBtn() {
+      const btn = document.getElementById('btn-toggle-wholesale-mode');
+      if (!btn) return;
+      if (wholesaleViewMode) {
+        btn.innerText = '📦 Modo Mayorista ACTIVO (ver todos)';
+        btn.className = 'px-3 py-2 rounded-xl border-2 border-amber-500 bg-amber-400 text-slate-950 text-xs font-black transition-all shadow-sm';
+      } else {
+        btn.innerText = '📦 Ver Precios Mayoristas';
+        btn.className = 'px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-extrabold transition-all shadow-sm';
+      }
+    }
+
     function renderCategories() {
       const cats = ['Todos', ...new Set(products.map(p => p.category || 'General'))];
       document.getElementById('st-categories').innerHTML = cats.map((c, idx) => `
@@ -971,6 +1020,7 @@
 
       let filtered = products.filter(p => {
         if (activeCategory !== 'Todos' && (p.category || 'General') !== activeCategory) return false;
+        if (wholesaleViewMode && !(Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < Number(p.price))) return false;
         if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q) || String(p.description || '').toLowerCase().includes(q))) return false;
         return true;
       });
@@ -1047,7 +1097,11 @@
                   <span class="font-extrabold text-base sm:text-lg text-slate-950">${esc(fmt(price))}</span>
                   ${hasSale ? `<span class="text-xs text-slate-400 line-through">${esc(fmt(comp))}</span>` : ''}
                 </div>
-                ${Number(p.wholesale_min_qty) > 0 && Number(p.wholesale_price) > 0 ? `<span class="inline-block text-[10px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200/80">${Number(p.wholesale_min_qty)}+ unid.: ${esc(fmt(p.wholesale_price))} c/u</span>` : ''}
+                ${Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < price ? (() => {
+                  const whPct = Math.round(((price - Number(p.wholesale_price)) / price) * 100);
+                  const wMinCard = Number(p.wholesale_min_qty) > 0 ? `${Number(p.wholesale_min_qty)}+ u.` : `Surtido ${Number(store?.wholesale_cart_min_qty || 0)}+`;
+                  return `<div class="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200/90 text-[10px] font-bold text-amber-950 flex items-center justify-between gap-1"><span>📦 Mayorista (${wMinCard}):</span><span class="font-black">${esc(fmt(p.wholesale_price))} (-${whPct}%)</span></div>`;
+                })() : ''}
 
                 ${out ? `
                   <button type="button" disabled class="w-full py-2.5 rounded-xl bg-slate-200 text-slate-600 font-semibold text-xs cursor-not-allowed">Sin Stock</button>
@@ -1122,8 +1176,18 @@
         compEl.classList.add('hidden');
       }
       const wbEl = document.getElementById('pdm-wholesale-badge');
-      if (Number(p.wholesale_min_qty) > 0 && Number(p.wholesale_price) > 0) {
-        wbEl.innerText = `📦 Precio por cantidad (${p.wholesale_min_qty}+ unid.): ${fmt(p.wholesale_price)} c/u`;
+      const hasValidWh = Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < price && (Number(p.wholesale_min_qty) > 0 || Number(store?.wholesale_cart_min_qty) > 0);
+      if (hasValidWh) {
+        const whPct = Math.round(((price - Number(p.wholesale_price)) / price) * 100);
+        const wMinM = Number(p.wholesale_min_qty) > 0 ? Number(p.wholesale_min_qty) : Number(store?.wholesale_cart_min_qty || 3);
+        document.getElementById('pdm-cmp-retail').innerText = fmt(price);
+        document.getElementById('pdm-cmp-wh-lbl').innerText = Number(p.wholesale_min_qty) > 0 ? `Mayorista (${wMinM}+ u.) · -${whPct}%` : `Mayorista Surtido · -${whPct}%`;
+        document.getElementById('pdm-cmp-wh').innerText = `${fmt(p.wholesale_price)} c/u`;
+        const pkBtn = document.getElementById('pdm-wh-pack-btn');
+        if (pkBtn) {
+          pkBtn.classList.toggle('hidden', !(Number(p.wholesale_min_qty) > 0 && Number(p.stock) >= Number(p.wholesale_min_qty)));
+          pkBtn.innerText = `📦 Agregar Pack Mayorista (x${wMinM} · ${fmt(Number(p.wholesale_price) * wMinM)})`;
+        }
         wbEl.classList.remove('hidden');
       } else {
         wbEl.classList.add('hidden');
@@ -1293,6 +1357,13 @@
       closeProductDetailModal();
     }
 
+    function quickAddWholesalePack() {
+      if (!detailProduct) return;
+      const wMin = Math.max(1, Number(detailProduct.wholesale_min_qty || 1));
+      addItemToCart(detailProduct, detailVariant, wMin);
+      closeProductDetailModal();
+    }
+
     function quickAddCard(pid) {
       const p = products.find(x => x.id === pid);
       if (p) addItemToCart(p, '', 1);
@@ -1352,11 +1423,20 @@
       if (!cart.length) closeCheckoutDrawer();
     }
 
+    function isSurtidoWholesaleUnlocked() {
+      const minCartQ = Number(store?.wholesale_cart_min_qty || 0);
+      if (minCartQ <= 0) return false;
+      const totalU = cart.reduce((s, i) => s + Number(i.quantity || 0), 0);
+      return totalU >= minCartQ;
+    }
+
     function getEffectiveUnitPrice(item) {
       const wMin = Number(item.wholesale_min_qty || 0);
       const wPrice = Number(item.wholesale_price || 0);
       const retail = Number(item.price || 0);
-      if (wMin > 0 && wPrice > 0 && wPrice < retail && item.quantity >= wMin) return wPrice;
+      if (wPrice > 0 && wPrice < retail) {
+        if ((wMin > 0 && item.quantity >= wMin) || isSurtidoWholesaleUnlocked()) return wPrice;
+      }
       return retail;
     }
 
@@ -1528,6 +1608,20 @@
         taxRow.classList.add('hidden');
       }
       document.getElementById('drawer-total').innerText = fmt(t.total);
+
+      const whProg = document.getElementById('wh-surtido-progress');
+      const whMinQ = Number(store?.wholesale_cart_min_qty || 0);
+      if (whProg && whMinQ > 0) {
+        whProg.classList.remove('hidden');
+        const whTxt = document.getElementById('wh-surtido-text');
+        if (count >= whMinQ) {
+          whTxt.innerText = `📦 ¡Precios Mayoristas Surtidos ACTIVADOS! (${count} unid. en carrito)`;
+        } else {
+          whTxt.innerText = `📦 Agrega ${whMinQ - count} unid. más (pueden ser surtidas) para activar Precios Mayoristas`;
+        }
+      } else if (whProg) {
+        whProg.classList.add('hidden');
+      }
 
       const prog = document.getElementById('free-ship-progress');
       const freeMin = Number(store?.free_shipping_min || 0);

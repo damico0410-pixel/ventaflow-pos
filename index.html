@@ -727,6 +727,7 @@
           <div class="flex items-center gap-1.5">
             <input type="text" id="catalog-public-store-url" readonly class="flex-1 min-w-0 px-2.5 py-1.5 bg-purple-50/60 border border-purple-200 rounded-xl font-mono text-[10px] text-purple-900 truncate">
             <button type="button" onclick="copyPublicStoreUrl()" class="px-2.5 py-1.5 bg-purple-100 hover:bg-purple-200 text-purple-900 font-bold rounded-xl text-[11px] shrink-0">📋 Copiar</button>
+            <button type="button" onclick="copyWholesaleStoreUrl()" class="px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold rounded-xl text-[11px] shrink-0" title="Copiar enlace directo a lista Mayorista">📦 Mayorista</button>
             <button type="button" onclick="openPublicStoreUrl()" class="px-2.5 py-1.5 vf-brand-grad text-white font-bold rounded-xl text-[11px] shrink-0">↗ Abrir</button>
           </div>
         </div>
@@ -735,9 +736,12 @@
           <strong>🛍️ ¿Cómo funciona tu Catálogo?</strong> Todo lo que cargues aquí con foto, stock y variantes (talles/colores) aparece al instante en la <strong>App de Compra de tu Cliente</strong> y se descuenta automáticamente en cada venta. Usa <strong>🏷️ Etiqueta</strong> en cada producto para imprimir códigos de barras escaneables de 58mm, y <strong>📈 Ajustar Precios %</strong> cuando aumente tu proveedor.
         </div>
 
-        <div id="catalog-owner-actions" class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+        <div id="catalog-owner-actions" class="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
           <button type="button" onclick="shareCatalogToWhatsApp()" class="py-2.5 px-2 bg-gradient-to-r from-emerald-500 to-green-600 text-white font-extrabold rounded-2xl shadow flex items-center justify-center gap-1 text-[11px] truncate">
             <span>💬 WhatsApp</span>
+          </button>
+          <button type="button" onclick="openCategoriesModal()" class="py-2.5 px-2 bg-sky-50 hover:bg-sky-100 text-sky-950 font-extrabold rounded-2xl border border-sky-200 flex items-center justify-center gap-1 text-[11px] truncate">
+            <span>🏷️ Categorías</span>
           </button>
           <button type="button" onclick="openCouponsModal()" class="py-2.5 px-2 bg-violet-50 hover:bg-violet-100 text-violet-950 font-extrabold rounded-2xl border border-violet-200 flex items-center justify-center gap-1 text-[11px] truncate">
             <span>🎟️ Cupones</span>
@@ -745,7 +749,7 @@
           <button type="button" onclick="openBulkPriceModal()" class="py-2.5 px-2 bg-amber-50 hover:bg-amber-100 text-amber-950 font-extrabold rounded-2xl border border-amber-200 flex items-center justify-center gap-1 text-[11px] truncate">
             <span>📈 Precios %</span>
           </button>
-          <button type="button" onclick="loadSampleProducts()" class="py-2.5 px-2 bg-purple-100 hover:bg-purple-200 text-purple-800 font-bold rounded-2xl border border-purple-200 flex items-center justify-center gap-1 text-[11px] truncate">
+          <button type="button" onclick="loadSampleProducts()" class="col-span-2 sm:col-span-1 py-2.5 px-2 bg-purple-100 hover:bg-purple-200 text-purple-800 font-bold rounded-2xl border border-purple-200 flex items-center justify-center gap-1 text-[11px] truncate">
             <span>✨ Ejemplos</span>
           </button>
         </div>
@@ -757,10 +761,12 @@
           </div>
 
           <div class="flex gap-1.5 overflow-x-auto pb-1">
-            <button type="button" onclick="filterCatalogByStock('all')" id="filter-stock-all" class="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-purple-600 text-white">Todos</button>
-            <button type="button" onclick="filterCatalogByStock('low')" id="filter-stock-low" class="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-amber-100 text-amber-800">⚠️ Por Agotarse</button>
-            <button type="button" onclick="filterCatalogByStock('out')" id="filter-stock-out" class="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-rose-100 text-rose-800">🔴 Agotados</button>
+            <button type="button" onclick="filterCatalogByStock('all')" id="filter-stock-all" class="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-purple-600 text-white shrink-0">Todos</button>
+            <button type="button" onclick="filterCatalogByStock('low')" id="filter-stock-low" class="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">⚠️ Por Agotarse</button>
+            <button type="button" onclick="filterCatalogByStock('out')" id="filter-stock-out" class="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-rose-100 text-rose-800 shrink-0">🔴 Agotados</button>
           </div>
+
+          <div id="catalog-category-chips" class="flex gap-1.5 overflow-x-auto pb-1"></div>
         </div>
 
         <div id="catalog-products-list" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
@@ -1132,6 +1138,10 @@
                   <option value="pct">🏷️ % Descuento general en toda la tienda</option>
                 </select>
                 <input type="number" id="setting-auto-promo-pct" value="0" min="0" max="90" step="any" placeholder="% OFF" class="px-2.5 py-2 bg-white border border-violet-200 rounded-xl font-bold text-center text-[11px]" title="Porcentaje cuando eliges % Descuento general">
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-1.5 border-t border-violet-200/70">
+                <label class="font-bold text-amber-900 text-[10px]">📦 Mayorista Surtido (mín. unid. combinadas en carrito, 0 = solo por producto):</label>
+                <input type="number" id="setting-wholesale-cart-min" value="0" min="0" max="500" class="w-20 shrink-0 px-2.5 py-1.5 bg-amber-50 border border-amber-300 rounded-xl font-black text-center text-[11px] text-amber-950">
               </div>
             </div>
 
@@ -1642,7 +1652,8 @@
       <div class="grid grid-cols-2 gap-2">
         <div>
           <label class="font-bold text-slate-700 block">Categoría</label>
-          <input type="text" id="prod-category" placeholder="General" class="w-full min-w-0 mt-1 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl">
+          <input type="text" id="prod-category" list="pos-categories-datalist" placeholder="General" class="w-full min-w-0 mt-1 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl">
+          <datalist id="pos-categories-datalist"></datalist>
         </div>
         <div>
           <div class="flex items-center justify-between">
@@ -1675,31 +1686,35 @@
         <div id="prod-variants-container" class="space-y-1.5"></div>
       </div>
 
-      <!-- Opciones Avanzadas Desplegables: Galería Extra + Precio por Cantidad -->
+      <!-- Precio Mayorista Claro (Visible directamente) -->
+      <div class="p-3 bg-amber-50/80 rounded-2xl border border-amber-200 space-y-2">
+        <span class="font-extrabold text-amber-950 block text-[11px]">📦 Precio Mayorista (Opcional — se compara claro con el precio normal)</span>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="font-bold text-slate-700 block text-[10px]">Cant. Mín. Mayorista</label>
+            <input type="number" id="prod-wholesale-min" placeholder="Ej: 3 (0=No)" min="0" class="w-full mt-1 px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl font-bold">
+          </div>
+          <div>
+            <label class="font-bold text-slate-700 block text-[10px]">Precio Unit. Mayorista</label>
+            <input type="number" id="prod-wholesale-price" placeholder="Ej: 10500" min="0" step="any" class="w-full mt-1 px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl font-bold text-amber-950">
+          </div>
+        </div>
+      </div>
+
+      <!-- Opciones Avanzadas Desplegables: Galería Extra -->
       <details class="vf-section bg-purple-50/40 rounded-2xl border border-purple-100 overflow-hidden">
         <summary class="px-3 py-2.5 flex items-center justify-between font-bold text-purple-900 text-[11px]">
-          <span>✨ Opciones Extra: Galería de Fotos y Precio Mayorista</span>
+          <span>📸 Galería de Fotos Adicionales (hasta 3 extras)</span>
           <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-purple-600 vf-chevron"></i>
         </summary>
         <div class="p-3 pt-1.5 border-t border-purple-100 space-y-2.5">
           <div>
             <div class="flex items-center justify-between mb-1">
-              <span class="font-bold text-slate-700 text-[11px]">📸 Fotos Adicionales (hasta 3 extras)</span>
+              <span class="font-bold text-slate-700 text-[11px]">Fotos de detalle / etiquetas / colores</span>
               <button type="button" onclick="document.getElementById('prod-gallery-file').click()" class="px-2 py-1 bg-purple-600 text-white rounded-lg font-bold text-[10px]">+ Foto Extra</button>
               <input type="file" id="prod-gallery-file" accept="image/*" multiple class="hidden" onchange="handleGalleryUpload(event)">
             </div>
             <div id="prod-gallery-preview" class="flex items-center gap-2 flex-wrap"></div>
-          </div>
-
-          <div class="grid grid-cols-2 gap-2 pt-1.5 border-t border-purple-100">
-            <div>
-              <label class="font-bold text-slate-700 block text-[10px]">📦 Cant. Mín. Mayorista</label>
-              <input type="number" id="prod-wholesale-min" placeholder="Ej: 3 (0=No)" min="0" class="w-full mt-1 px-2.5 py-1.5 bg-white border border-purple-200 rounded-xl font-bold">
-            </div>
-            <div>
-              <label class="font-bold text-slate-700 block text-[10px]">💲 Precio Unit. Mayorista</label>
-              <input type="number" id="prod-wholesale-price" placeholder="Ej: 10500" min="0" step="any" class="w-full mt-1 px-2.5 py-1.5 bg-white border border-purple-200 rounded-xl font-bold text-amber-900">
-            </div>
           </div>
         </div>
       </details>
@@ -2106,6 +2121,21 @@
         <button type="button" onclick="closeBulkPriceModal()" class="py-2.5 border border-purple-200 rounded-xl font-bold text-slate-600">Cancelar</button>
         <button type="button" onclick="submitBulkPriceAdjustment()" class="py-2.5 vf-brand-grad text-white font-extrabold rounded-xl shadow">Aplicar Ahora</button>
       </div>
+    </div>
+  </div>
+
+  <!-- MODAL: GESTOR DE CATEGORÍAS PRO -->
+  <div id="modal-categories" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden no-print">
+    <div class="bg-white w-full max-w-sm rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-purple-100">
+      <div class="flex items-center justify-between border-b border-purple-100 pb-2.5">
+        <div>
+          <h3 class="font-bold text-sm text-slate-900 font-serif">🏷️ Gestor de Categorías</h3>
+          <p class="text-[10px] text-slate-500">Renombra o fusiona categorías en todos tus productos a la vez</p>
+        </div>
+        <button onclick="closeCategoriesModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="categories-manager-list" class="space-y-2 max-h-72 overflow-y-auto"></div>
+      <button type="button" onclick="closeCategoriesModal()" class="w-full py-2.5 bg-slate-900 text-white font-bold rounded-2xl">Listo</button>
     </div>
   </div>
 
@@ -5241,11 +5271,96 @@
       renderCatalogList();
     }
 
+    function copyWholesaleStoreUrl() {
+      const base = document.getElementById('catalog-public-store-url')?.value || '';
+      if (!base) return;
+      const whUrl = base + (base.includes('?') ? '&mayorista=1' : '?mayorista=1');
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(whUrl).catch(() => {});
+        showQuickToast('Link Mayorista copiado (?mayorista=1)', '📦');
+      }
+    }
+
+    function selectCatalogCategory(cat) {
+      state.categoryFilter = cat || 'ALL';
+      renderCatalogList();
+    }
+
+    function openCategoriesModal() {
+      const box = document.getElementById('categories-manager-list');
+      const map = new Map();
+      state.products.forEach(p => {
+        const c = (p.category || 'General').trim() || 'General';
+        const cur = map.get(c) || { count: 0, stock: 0 };
+        cur.count += 1;
+        cur.stock += Number(p.stock || 0);
+        map.set(c, cur);
+      });
+      const entries = [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+      if (!entries.length) {
+        box.innerHTML = '<p class="text-center text-slate-400 py-4">Aún no tienes categorías creadas.</p>';
+      } else {
+        box.innerHTML = entries.map(([cat, info]) => `
+          <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="font-extrabold text-slate-900 truncate">${esc(cat)}</p>
+              <p class="text-[10px] text-slate-500">${info.count} prod. · ${info.stock} unid. en stock</p>
+            </div>
+            <button type="button" onclick="renameCategoryAction('${esc(cat)}')" class="px-2.5 py-1.5 bg-purple-100 hover:bg-purple-200 text-purple-900 font-bold rounded-xl text-[10px] shrink-0">✏️ Renombrar</button>
+          </div>
+        `).join('');
+      }
+      document.getElementById('modal-categories').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeCategoriesModal() {
+      document.getElementById('modal-categories').classList.add('hidden');
+    }
+
+    async function renameCategoryAction(oldName) {
+      const newName = prompt(`Renombrar o fusionar la categoría "${oldName}" a:`, oldName);
+      if (!newName || !newName.trim() || newName.trim() === oldName) return;
+      try {
+        const res = await api('/api/categories/rename', {
+          method: 'POST',
+          body: JSON.stringify({ old_name: oldName, new_name: newName.trim() })
+        });
+        state.products = res.products || state.products;
+        state.categoryFilter = 'ALL';
+        renderCatalogList();
+        openCategoriesModal();
+        showQuickToast(`Categoría actualizada (${res.updated_count} productos)`, '🏷️');
+      } catch (err) { alert(err.message); }
+    }
+
     function renderCatalogList() {
       const container = document.getElementById('catalog-products-list');
       const isStaff = currentUser && currentUser.scope === 'staff';
       const q = (document.getElementById('catalog-search')?.value || '').toLowerCase().trim();
+
+      // Poblar chips de categoría con contadores + datalist de autocompletado
+      const catCounts = new Map();
+      state.products.forEach(p => {
+        const c = (p.category || 'General').trim() || 'General';
+        catCounts.set(c, (catCounts.get(c) || 0) + 1);
+      });
+      const catChipsEl = document.getElementById('catalog-category-chips');
+      const activeCat = state.categoryFilter || 'ALL';
+      if (catChipsEl) {
+        const sortedCats = [...catCounts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+        catChipsEl.innerHTML = [
+          `<button type="button" onclick="selectCatalogCategory('ALL')" class="px-2.5 py-1 rounded-xl text-[10px] font-bold shrink-0 ${activeCat === 'ALL' ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}">Todas (${state.products.length})</button>`,
+          ...sortedCats.map(([c, cnt]) => `<button type="button" onclick="selectCatalogCategory('${esc(c)}')" class="px-2.5 py-1 rounded-xl text-[10px] font-bold shrink-0 ${activeCat === c ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600'}">${esc(c)} (${cnt})</button>`)
+        ].join('');
+      }
+      const dlEl = document.getElementById('pos-categories-datalist');
+      if (dlEl) {
+        dlEl.innerHTML = [...catCounts.keys()].sort().map(c => `<option value="${esc(c)}"></option>`).join('');
+      }
+
       const filtered = state.products.filter(p => {
+        if (activeCat !== 'ALL' && ((p.category || 'General').trim() || 'General') !== activeCat) return false;
         if (q && !(p.name.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q))) return false;
         const st = Number(p.stock) || 0, min = Number(p.min_stock) || 3;
         if (state.stockFilter === 'low') return st > 0 && st <= min;
@@ -5279,6 +5394,7 @@
                   <div class="flex items-center gap-1.5 flex-wrap"><p class="font-bold text-slate-800 truncate">${esc(p.name)}</p>${badge}</div>
                   <p class="text-[10px] text-slate-400 truncate">${esc(p.category || 'General')} ${p.barcode ? '• ' + esc(p.barcode) : ''}</p>
                   ${vars.length ? `<p class="text-[10px] text-purple-700 font-semibold truncate">Variantes: ${vars.map(v => `${esc(v.name)} (${Number(v.stock)})`).join(', ')}</p>` : ''}
+                  ${Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < price ? `<p class="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-1.5 py-0.5 mt-0.5 inline-block">📦 Mayorista${Number(p.wholesale_min_qty) > 0 ? ' ' + Number(p.wholesale_min_qty) + '+ u.' : ''}: ${esc(formatCurrency(p.wholesale_price))}${!isStaff ? ' (gan. +' + esc(formatCurrency(Number(p.wholesale_price) - cost)) + ')' : ''}</p>` : ''}
                   ${!isStaff ? `<p class="text-[10px] mt-0.5 text-slate-500">Costo: <strong>${esc(formatCurrency(cost))}</strong> • Ganancia: <strong class="text-emerald-700">+${esc(formatCurrency(profit))}</strong></p>` : ''}
                 </div>
               </div>
@@ -6075,6 +6191,7 @@
       if (document.getElementById('setting-transfer-disc')) document.getElementById('setting-transfer-disc').value = state.profile.transfer_discount_pct || 0;
       if (document.getElementById('setting-auto-promo-type')) document.getElementById('setting-auto-promo-type').value = state.profile.auto_promo_type || 'none';
       if (document.getElementById('setting-auto-promo-pct')) document.getElementById('setting-auto-promo-pct').value = state.profile.auto_promo_pct || 0;
+      if (document.getElementById('setting-wholesale-cart-min')) document.getElementById('setting-wholesale-cart-min').value = state.profile.wholesale_cart_min_qty || 0;
       if (document.getElementById('setting-ca-user')) document.getElementById('setting-ca-user').value = state.profile.ca_api_user || '';
       if (document.getElementById('setting-ca-agreement')) document.getElementById('setting-ca-agreement').value = state.profile.ca_agreement || '';
       const caMaskEl = document.getElementById('setting-ca-mask');
@@ -6276,6 +6393,7 @@
             transfer_discount_pct: parseFloat(document.getElementById('setting-transfer-disc')?.value) || 0,
             auto_promo_type: document.getElementById('setting-auto-promo-type')?.value || 'none',
             auto_promo_pct: parseFloat(document.getElementById('setting-auto-promo-pct')?.value) || 0,
+            wholesale_cart_min_qty: parseInt(document.getElementById('setting-wholesale-cart-min')?.value) || 0,
             ca_api_user: document.getElementById('setting-ca-user')?.value.trim() || '',
             ca_api_pass: document.getElementById('setting-ca-pass')?.value.trim() || '',
             ca_agreement: document.getElementById('setting-ca-agreement')?.value.trim() || '',
