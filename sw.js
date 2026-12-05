@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ventaflow-pos-v12';
+const CACHE_NAME = 'ventaflow-pos-v13';
 const STATIC_PRECACHE = [
   '/',
   '/styles.css',
@@ -55,14 +55,52 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+self.addEventListener('push', (event) => {
+  let payload = { title: 'VentaFlow POS', body: 'Tienes una actualización en vivo.', url: '/', badgeCount: 1 };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') payload = Object.assign(payload, parsed);
+    }
+  } catch (_) {
+    try {
+      const txt = event.data ? event.data.text() : '';
+      if (txt) payload.body = txt;
+    } catch (__) {}
+  }
+
+  event.waitUntil((async () => {
+    try {
+      if (self.navigator && typeof self.navigator.setAppBadge === 'function' && payload.badgeCount) {
+        await self.navigator.setAppBadge(Number(payload.badgeCount) || 1);
+      }
+    } catch (_) {}
+    await self.registration.showNotification(payload.title || 'VentaFlow POS', {
+      body: payload.body || '',
+      icon: '/icon.svg',
+      badge: '/icon.svg',
+      vibrate: [90, 50, 90],
+      tag: payload.tag || 'ventaflow-live',
+      renotify: true,
+      data: { url: payload.url || '/' }
+    });
+  })());
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) ? event.notification.data.url : '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if ('focus' in client) return client.focus();
+        if ('focus' in client) {
+          if (targetUrl && 'navigate' in client && client.url.indexOf(targetUrl) === -1) {
+            client.navigate(targetUrl).catch(() => {});
+          }
+          return client.focus();
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow('/seguimiento.html');
+      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
     })
   );
 });

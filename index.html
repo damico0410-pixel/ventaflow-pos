@@ -656,33 +656,43 @@
           </div>
         </div>
 
-        <!-- Herramientas Ágiles de Despacho Masivo (2x2 + Unificar) -->
-        <div class="grid grid-cols-2 gap-2">
-          <button type="button" onclick="openPickingListModal()" class="py-2.5 px-3 bg-white hover:bg-purple-50 text-purple-950 font-extrabold rounded-2xl border border-purple-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
-            <i data-lucide="clipboard-list" class="w-4 h-4 text-purple-600 shrink-0"></i>
-            <span class="truncate">Lista de Armado</span>
-          </button>
-          <button type="button" onclick="downloadBatchStickersPDF()" id="btn-batch-stickers" class="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-2xl shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
-            <i data-lucide="printer" class="w-4 h-4 text-amber-300 shrink-0"></i>
-            <span class="truncate">Pegatinas 58mm</span>
-          </button>
-          <button type="button" onclick="exportMiCorreoCSV()" class="py-2.5 px-3 bg-sky-50 hover:bg-sky-100 text-sky-950 font-extrabold rounded-2xl border border-sky-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
-            <span>📮</span>
-            <span class="truncate">MiCorreo .CSV</span>
-          </button>
-          <button type="button" onclick="exportOrdersToMiCorreoAPI()" id="btn-export-micorreo-api" class="py-2.5 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-950 font-extrabold rounded-2xl border border-indigo-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
-            <span>🚀</span>
-            <span class="truncate">Enviar a MiCorreo API</span>
-          </button>
-          <button type="button" onclick="openRapidTrackingModal()" class="col-span-2 py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-extrabold rounded-2xl border border-emerald-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
-            <span>⚡</span>
-            <span class="truncate">Ráfaga de Guías (Escaneo Rápido Correo Argentino)</span>
-          </button>
-        </div>
-
-        <button type="button" onclick="openMergeOrdersModal()" class="w-full py-2 px-3 bg-purple-50 hover:bg-purple-100 text-purple-900 font-bold rounded-2xl border border-purple-200 text-[11px] flex items-center justify-center gap-1.5">
-          <span>🛍️ Unificar 2 o más pedidos del mismo cliente en 1 solo envío ("Bolsita")</span>
-        </button>
+        <!-- Herramientas de Lote, Impresión y Correo Argentino (Colapsable para despejar la pantalla) -->
+        <details class="vf-section bg-white rounded-3xl border border-purple-100 shadow-sm overflow-hidden">
+          <summary class="px-4 py-3 flex items-center justify-between text-xs font-extrabold text-slate-800 cursor-pointer">
+            <span class="flex items-center gap-2">
+              <i data-lucide="layers" class="w-4 h-4 text-purple-600"></i>
+              <span>Herramientas de Lote, Impresión 58mm y Correo Argentino</span>
+            </span>
+            <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 vf-chevron"></i>
+          </summary>
+          <div class="p-3 pt-1 border-t border-purple-50 space-y-2">
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" onclick="openPickingListModal()" class="py-2.5 px-3 bg-white hover:bg-purple-50 text-purple-950 font-extrabold rounded-2xl border border-purple-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
+                <i data-lucide="clipboard-list" class="w-4 h-4 text-purple-600 shrink-0"></i>
+                <span class="truncate">Lista de Armado</span>
+              </button>
+              <button type="button" onclick="downloadBatchStickersPDF()" id="btn-batch-stickers" class="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-2xl shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
+                <i data-lucide="printer" class="w-4 h-4 text-amber-300 shrink-0"></i>
+                <span class="truncate">Pegatinas 58mm</span>
+              </button>
+              <button type="button" onclick="exportMiCorreoCSV()" class="py-2.5 px-3 bg-sky-50 hover:bg-sky-100 text-sky-950 font-extrabold rounded-2xl border border-sky-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
+                <span>📮</span>
+                <span class="truncate">MiCorreo .CSV</span>
+              </button>
+              <button type="button" onclick="exportOrdersToMiCorreoAPI()" id="btn-export-micorreo-api" class="py-2.5 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-950 font-extrabold rounded-2xl border border-indigo-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
+                <span>🚀</span>
+                <span class="truncate">Enviar a MiCorreo API</span>
+              </button>
+              <button type="button" onclick="openRapidTrackingModal()" class="col-span-2 py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-extrabold rounded-2xl border border-emerald-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
+                <span>⚡</span>
+                <span class="truncate">Ráfaga de Guías (Escaneo Rápido Correo Argentino)</span>
+              </button>
+            </div>
+            <button type="button" onclick="openMergeOrdersModal()" class="w-full py-2 px-3 bg-purple-50 hover:bg-purple-100 text-purple-900 font-bold rounded-2xl border border-purple-200 text-[11px] flex items-center justify-center gap-1.5">
+              <span>🛍️ Unificar 2 o más pedidos del mismo cliente en 1 solo envío ("Bolsita")</span>
+            </button>
+          </div>
+        </details>
 
         <div class="relative">
           <i data-lucide="search" class="w-4 h-4 text-purple-400 absolute left-3.5 top-3"></i>
@@ -2178,6 +2188,10 @@
         <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
           <div id="pv-progress-bar" class="h-full bg-emerald-500 rounded-full transition-all duration-300" style="width:0%"></div>
         </div>
+        <label class="flex items-center justify-between gap-2 pt-1 text-[10px] font-bold text-slate-600 cursor-pointer">
+          <span>⚡ Modo Continuo: pasar solo al siguiente pedido tras cerrar</span>
+          <input type="checkbox" id="pv-auto-next" checked class="w-4 h-4 accent-emerald-600 rounded">
+        </label>
       </div>
 
       <button type="button" onclick="scanBarcodeForPackVerify()" class="w-full py-2.5 bg-slate-900 text-white font-extrabold rounded-2xl flex items-center justify-center gap-2">
@@ -2821,18 +2835,59 @@
     }
 
     let quickToastTimer = null;
-    function showQuickToast(msg, icon = '✅') {
+    function playSoftBubbleChime() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+        [659.25, 880].forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now + i * 0.08);
+          gain.gain.setValueAtTime(0.001, now + i * 0.08);
+          gain.gain.exponentialRampToValueAtTime(0.06, now + i * 0.08 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.24);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + i * 0.08);
+          osc.stop(now + i * 0.08 + 0.25);
+        });
+      } catch (e) {}
+    }
+
+    function showQuickToast(msg, icon = '✅', options = {}) {
       const el = document.getElementById('quick-action-toast');
-      if (!el) return;
-      document.getElementById('quick-toast-icon').innerText = icon;
-      document.getElementById('quick-toast-msg').innerText = msg;
-      el.classList.remove('opacity-0', 'translate-y-6');
-      clearTimeout(quickToastTimer);
-      quickToastTimer = setTimeout(() => el.classList.add('opacity-0', 'translate-y-6'), 2600);
+      if (el) {
+        document.getElementById('quick-toast-icon').innerText = icon;
+        document.getElementById('quick-toast-msg').innerText = msg;
+        el.classList.remove('opacity-0', 'translate-y-6');
+        clearTimeout(quickToastTimer);
+        quickToastTimer = setTimeout(() => el.classList.add('opacity-0', 'translate-y-6'), 3200);
+      }
+      if (options.chime) playSoftBubbleChime();
+      if (options.bgNotify && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistration().then(reg => {
+            if (reg && reg.showNotification) {
+              reg.showNotification(options.title || 'VentaFlow POS', {
+                body: msg,
+                icon: '/icon.svg',
+                badge: '/icon.svg',
+                vibrate: [90, 50, 90],
+                tag: 'ventaflow-pos-live',
+                renotify: true,
+                data: { url: '/index.html' }
+              }).catch(() => {});
+            }
+          }).catch(() => {});
+        }
+      }
     }
 
     function updatePendingDispatchBadge() {
-      const pendingCount = (state.orders || []).filter(o => o.dispatch_status === 'to_prepare').length;
+      const pendingCount = (state.orders || []).filter(o => o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing').length;
       const mobB = document.getElementById('nav-dispatch-badge');
       const dskB = document.getElementById('dsk-dispatch-badge');
       if (mobB) {
@@ -2843,6 +2898,13 @@
         dskB.innerText = String(pendingCount);
         dskB.classList.toggle('hidden', pendingCount <= 0);
       }
+      try {
+        if (pendingCount > 0 && typeof navigator.setAppBadge === 'function') {
+          navigator.setAppBadge(pendingCount).catch(() => {});
+        } else if (pendingCount <= 0 && typeof navigator.clearAppBadge === 'function') {
+          navigator.clearAppBadge().catch(() => {});
+        }
+      } catch (e) {}
     }
 
     function getPublicStoreFullUrl() {
@@ -4688,11 +4750,18 @@
           if (idx >= 0) state.orders[idx] = res.order;
         }
         const doneFolio = packVerifyOrder.folio_number;
+        const autoNext = document.getElementById('pv-auto-next')?.checked !== false;
         updatePendingDispatchBadge();
         renderDispatchesList();
         closePackVerifyModal();
         playChimeSound();
         showQuickToast(`¡Pedido ${doneFolio} empacado automáticamente y visible para el cliente!`, '📦');
+        if (autoNext) {
+          const hasMore = state.orders.some(o => o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing');
+          if (hasMore) {
+            setTimeout(() => openNextPendingPackOrder(), 750);
+          }
+        }
       } catch (err) {
         alert(err.message);
       }

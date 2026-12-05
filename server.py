@@ -886,6 +886,15 @@ def init_db():
             created_at TEXT NOT NULL,
             FOREIGN KEY (user_id) REFERENCES users(id)
         );
+
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+            id TEXT PRIMARY KEY,
+            user_id INTEGER DEFAULT 0,
+            tracking_code TEXT DEFAULT '',
+            endpoint TEXT UNIQUE NOT NULL,
+            subscription_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
     ''')
     conn.commit()
 
@@ -4017,6 +4026,32 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             return
 
         # Importación directa de envíos 7/7 a MiCorreo API de Correo Argentino
+        if path == '/api/push/subscribe':
+            endpoint = str(body.get('endpoint') or '').strip()[:500]
+            sub_obj = body.get('subscription') if isinstance(body.get('subscription'), dict) else body
+            if not endpoint and isinstance(sub_obj, dict):
+                endpoint = str(sub_obj.get('endpoint') or '').strip()[:500]
+            if not endpoint.startswith('https://'):
+                self.send_json(400, {'error': 'Suscripción push inválida.'})
+                return
+            tcode_sub = re.sub(r'[^A-Z0-9\-]', '', str(body.get('tracking_code') or '').strip().upper())[:24]
+            conn = get_db()
+            try:
+                user_s = self.get_current_user(conn)
+                uid_s = int(user_s['id']) if user_s else 0
+                now_iso = utc_now().isoformat()
+                conn.execute(
+                    '''INSERT INTO push_subscriptions (id, user_id, tracking_code, endpoint, subscription_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, tracking_code = excluded.tracking_code, subscription_json = excluded.subscription_json''',
+                    ('push_' + secrets.token_hex(6), uid_s, tcode_sub, endpoint, json.dumps(sub_obj, ensure_ascii=False)[:4000], now_iso)
+                )
+                conn.commit()
+                self.send_json(200, {'ok': True})
+            finally:
+                conn.close()
+            return
+
         if path == '/api/orders/export-micorreo-api':
             conn = get_db()
             try:
