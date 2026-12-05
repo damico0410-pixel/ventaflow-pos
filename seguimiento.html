@@ -252,6 +252,42 @@
 
         <div id="stage-explanation-box" class="p-3.5 st-soft-bg rounded-2xl text-xs sm:text-sm font-bold text-slate-800 text-center"></div>
 
+        <!-- LIVE PACKING MONITOR (UNLOCKS & AUTO-FOCUSES AUTOMATICALLY ONCE PAID!) -->
+        <div id="live-packing-locked" class="hidden p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center gap-3 text-xs text-slate-600">
+          <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0 font-bold">⏳</span>
+          <p class="leading-snug"><strong class="text-slate-800">Seguimiento en vivo del empaquetado:</strong> apenas se acredite tu pago, esta pantalla pasará automáticamente a mostrarte el armado de tu paquete paso a paso y su foto real.</p>
+        </div>
+
+        <div id="live-packing-studio" class="hidden p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-violet-950 text-white border border-slate-800 shadow-lg space-y-3.5 transition-all">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <div class="flex items-center gap-2">
+              <span class="relative flex h-2.5 w-2.5 shrink-0">
+                <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400"></span>
+              </span>
+              <span id="lps-badge" class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-300">EN VIVO · EMPAQUETADO DE TU PEDIDO</span>
+            </div>
+            <span id="lps-sync-time" class="text-[10px] font-mono text-slate-400">Sincronizado</span>
+          </div>
+
+          <div class="space-y-1">
+            <h3 id="lps-headline" class="font-extrabold text-sm sm:text-base text-white">Pago acreditado · En cola del empacador</h3>
+            <p id="lps-subtext" class="text-xs text-slate-300 leading-relaxed"></p>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-[11px] font-bold">
+              <span id="lps-progress-lbl" class="text-slate-300">Control de unidades</span>
+              <span id="lps-progress-pct" class="text-emerald-300 font-mono">0%</span>
+            </div>
+            <div class="w-full h-2.5 bg-white/10 rounded-full overflow-hidden">
+              <div id="lps-progress-bar" class="h-full bg-gradient-to-r from-emerald-400 to-teal-300 rounded-full transition-all duration-500" style="width:0%"></div>
+            </div>
+          </div>
+
+          <div id="lps-items-live" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+        </div>
+
         <!-- REAL PACKING PHOTO PROOF CARD -->
         <div id="packing-photo-card" class="hidden p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-2.5">
           <div class="flex items-center justify-between gap-2">
@@ -810,11 +846,25 @@
         const sym = s.currency_symbol || '$';
         const fmt = n => `${sym} ${Number(n || 0).toLocaleString('es-AR')}`;
 
-        if ((retStatus === 'approved' || o.payment_status === 'paid') && retPaymentId && !celebratedOnce) {
+        let lastKnownPayStatus = window._lastKnownPayStatus || null;
+        const justBecamePaid = (lastKnownPayStatus && lastKnownPayStatus !== 'paid' && o.payment_status === 'paid');
+        window._lastKnownPayStatus = o.payment_status;
+
+        if ((retStatus === 'approved' || o.payment_status === 'paid') && (retPaymentId || justBecamePaid) && !celebratedOnce) {
           celebratedOnce = true;
           document.getElementById('mp-approved-banner').classList.remove('hidden');
           if (typeof confetti === 'function') confetti({ particleCount: 85, spread: 75 });
-          window.history.replaceState({}, '', `/seguimiento.html?code=${encodeURIComponent(activeTrackingCode)}`);
+          playBuyerAlertChime();
+          showLiveBubble('✅ ¡Pago acreditado correctamente!', 'Te llevamos en vivo al estado de empaquetado de tu paquete.');
+          if (retPaymentId) window.history.replaceState({}, '', `/seguimiento.html?code=${encodeURIComponent(activeTrackingCode)}`);
+          setTimeout(() => {
+            const studio = document.getElementById('live-packing-studio');
+            if (studio && !studio.classList.contains('hidden')) {
+              studio.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              studio.classList.add('ring-4', 'ring-emerald-400/60');
+              setTimeout(() => studio.classList.remove('ring-4', 'ring-emerald-400/60'), 2600);
+            }
+          }, 350);
         }
 
         if (s.logo_data_url) {
@@ -868,6 +918,63 @@
           stageTxt = `El equipo está armando tu paquete ahora mismo (${Number(o.pack_checked_count || 0)} de ${Number(o.pack_total_count)} unidades verificadas).`;
         }
         document.getElementById('stage-explanation-box').innerText = stageTxt;
+
+        // Live Packing Studio (auto-unlocked once paid!)
+        const lpsLocked = document.getElementById('live-packing-locked');
+        const lpsStudio = document.getElementById('live-packing-studio');
+        if (lpsLocked && lpsStudio) {
+          if (o.payment_status === 'paid' && o.dispatch_status !== 'cancelled') {
+            lpsLocked.classList.add('hidden');
+            lpsStudio.classList.remove('hidden');
+            const totalUnits = Math.max(1, Number(o.pack_total_count || 0) || (o.items || []).reduce((s, it) => s + Math.max(1, Number(it.quantity || 1)), 0));
+            const isPastPack = ['packed', 'dispatched', 'at_branch', 'delivered'].includes(o.dispatch_status);
+            const checkedUnits = isPastPack ? totalUnits : Math.min(totalUnits, Math.max(0, Number(o.pack_checked_count || 0)));
+            const pctPack = Math.min(100, Math.round((checkedUnits / totalUnits) * 100));
+
+            const headlines = {
+              to_prepare: '✅ Pago acreditado · Tu pedido ya está en cola del empacador',
+              preparing: `🧑‍🔧 ¡Estamos armando tu paquete ahora mismo! (${checkedUnits} de ${totalUnits})`,
+              packed: '📦 ¡Empaque terminado, controlado y sellado con foto!',
+              dispatched: '🚚 ¡Empaque listo y despachado en Correo Argentino!',
+              at_branch: '📍 ¡Tu paquete ya llegó a la Sucursal de Correo Argentino!',
+              delivered: '🎉 ¡Pedido entregado con éxito!'
+            };
+            const subtexts = {
+              to_prepare: 'No necesitas recargar esta pantalla: apenas el empacador tome tu caja verás avanzar cada artículo en tiempo real.',
+              preparing: 'Nuestro equipo está verificando talle, color y cantidad de cada artículo antes de cerrar tu caja y sacar la foto de control.',
+              packed: 'Todos tus productos pasaron control de calidad 100%. Debajo tienes la foto real de tu paquete cerrado listo para despachar.',
+              dispatched: 'Tu caja ya salió del depósito. Puedes seguir el recorrido oficial con tu número de guía.',
+              at_branch: 'Ya está esperando en la sucursal para que pases a retirarlo con tu DNI físico y código de guía.',
+              delivered: 'Todo el circuito de empaque y entrega se completó correctamente.'
+            };
+            document.getElementById('lps-headline').innerText = headlines[o.dispatch_status] || headlines.to_prepare;
+            document.getElementById('lps-subtext').innerText = subtexts[o.dispatch_status] || '';
+            document.getElementById('lps-progress-lbl').innerText = isPastPack
+              ? `Control de calidad completo (${totalUnits}/${totalUnits} unid.)`
+              : `Unidades verificadas en mesa de empaque: ${checkedUnits} de ${totalUnits}`;
+            document.getElementById('lps-progress-pct').innerText = `${pctPack}%`;
+            document.getElementById('lps-progress-bar').style.width = `${pctPack}%`;
+            document.getElementById('lps-sync-time').innerText = `En vivo · ${new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+
+            let remChecked = checkedUnits;
+            const liveItemsHtml = (o.items || []).map(it => {
+              const q = Math.max(1, Number(it.quantity || 1));
+              const doneForItem = Math.min(q, remChecked);
+              remChecked = Math.max(0, remChecked - doneForItem);
+              const isItemDone = doneForItem >= q;
+              return `
+                <div class="px-3 py-2 rounded-xl border ${isItemDone ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-100' : 'bg-white/5 border-white/10 text-slate-200'} flex items-center justify-between gap-2 text-xs">
+                  <span class="truncate font-semibold">${q}x ${esc(it.productName)}</span>
+                  <span class="shrink-0 font-extrabold text-[10px] ${isItemDone ? 'text-emerald-300' : 'text-amber-300'}">${isItemDone ? '✅ Controlado' : (doneForItem > 0 ? `${doneForItem}/${q}` : '⏳ En mesa')}</span>
+                </div>
+              `;
+            }).join('');
+            document.getElementById('lps-items-live').innerHTML = liveItemsHtml;
+          } else {
+            lpsStudio.classList.add('hidden');
+            lpsLocked.classList.toggle('hidden', o.dispatch_status === 'cancelled');
+          }
+        }
 
         // Branch Pickup Banner (at_branch)
         const brBanner = document.getElementById('branch-pickup-banner');

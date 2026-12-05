@@ -2391,6 +2391,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                                             (str(pay_obj.get('id', '')), new_tl, po['id'])
                                         )
                                         newly_paid_ids.append(po['id'])
+                                        notify_order_realtime(po['tracking_code'])
                             if newly_paid_ids:
                                 conn.commit()
                         except Exception:
@@ -2467,6 +2468,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                             )
                             conn.commit()
                             updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
+                            if updated:
+                                notify_order_realtime(updated['tracking_code'])
                             self.send_json(200, {'paid': True, 'order': dict(updated), 'payment': p})
                             return
                 except Exception as e:
@@ -3541,7 +3544,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         ref = str(pdata.get('external_reference') or '')
                         if ref.startswith('order_'):
                             oid = ref[6:]
-                            ord_row = conn.execute('SELECT id, total, payment_status, timeline_json FROM orders WHERE id = ? AND user_id = ?', (oid, owner_id)).fetchone()
+                            ord_row = conn.execute('SELECT id, tracking_code, total, payment_status, timeline_json FROM orders WHERE id = ? AND user_id = ?', (oid, owner_id)).fetchone()
                             if ord_row and ord_row['payment_status'] != 'paid' and is_valid_order_mp_payment(conn, ord_row, pdata, payment_id):
                                 new_tl = append_timeline_event(ord_row['timeline_json'], 'paid', 'Pago acreditado automáticamente por Mercado Pago', f"Operación #{payment_id}")
                                 conn.execute(
@@ -3549,6 +3552,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                                     (str(payment_id), new_tl, oid)
                                 )
                                 conn.commit()
+                                notify_order_realtime(ord_row['tracking_code'])
             except Exception as e:
                 print("Order MP webhook error:", e)
             finally:
