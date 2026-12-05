@@ -1204,8 +1204,33 @@
       }
     }
 
+    let _trackBuildId = '';
+    async function checkTrackAutoUpdate() {
+      try {
+        const r = await fetch('/api/health', { cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!d.build_id) return;
+        if (!_trackBuildId) { _trackBuildId = d.build_id; return; }
+        if (d.build_id !== _trackBuildId) window.location.reload();
+      } catch (e) {}
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && activeTrackingCode) {
+        loadOrder();
+        startRealtimeTrackStream();
+        checkTrackAutoUpdate();
+      }
+    });
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').then(reg => reg.update().catch(() => {})).catch(() => {});
+    }
     loadOrder().then(() => startRealtimeTrackStream());
-    setInterval(() => { if (activeTrackingCode && !document.hidden) loadOrder(); }, 25000);
+    checkTrackAutoUpdate();
+    setInterval(() => { if (activeTrackingCode && !document.hidden) loadOrder(); }, 20000);
+    setInterval(() => { if (!document.hidden) checkTrackAutoUpdate(); }, 180000);
   </script>
 </body>
 </html>

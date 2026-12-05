@@ -1873,8 +1873,51 @@
       }
     }
 
+    let _storeBuildId = '';
+    async function silentRefreshStoreStock() {
+      const slug = getSlug();
+      if (!slug || document.hidden) return;
+      try {
+        const resp = await fetch(`/api/public/store/${encodeURIComponent(slug)}`, { cache: 'no-store' });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (data.store) store = data.store;
+        if (Array.isArray(data.products)) {
+          products = data.products;
+          renderStoreProducts();
+          updateCartBar();
+        }
+      } catch (e) {}
+    }
+
+    async function checkStoreAutoUpdate() {
+      try {
+        const r = await fetch('/api/health', { cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!d.build_id) return;
+        if (!_storeBuildId) { _storeBuildId = d.build_id; return; }
+        if (d.build_id !== _storeBuildId && cart.length === 0) {
+          window.location.reload();
+        }
+      } catch (e) {}
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        silentRefreshStoreStock();
+        checkStoreAutoUpdate();
+      }
+    });
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').then(reg => reg.update().catch(() => {})).catch(() => {});
+    }
     if (window.lucide) lucide.createIcons();
     initStore();
+    checkStoreAutoUpdate();
+    setInterval(silentRefreshStoreStock, 45000);
+    setInterval(() => { if (!document.hidden) checkStoreAutoUpdate(); }, 180000);
   </script>
 </body>
 </html>

@@ -2744,8 +2744,38 @@
 
     function startLiveOrderRadar() {
       stopLiveOrderRadar();
-      paymentRadarTimer = setInterval(pollIncomingPayments, 25000);
+      paymentRadarTimer = setInterval(pollIncomingPayments, 12000);
     }
+
+    let _knownAppBuildId = '';
+    async function checkAutoAppUpdate() {
+      try {
+        const r = await fetch('/api/health', { cache: 'no-store' });
+        if (!r.ok) return;
+        const d = await r.json();
+        if (!d.build_id) return;
+        if (!_knownAppBuildId) {
+          _knownAppBuildId = d.build_id;
+          return;
+        }
+        if (d.build_id !== _knownAppBuildId) {
+          const activeEl = document.activeElement;
+          const typing = activeEl && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName);
+          const hasOpenModal = Array.from(document.querySelectorAll('[id^="modal-"]')).some(m => !m.classList.contains('hidden'));
+          if (!typing && !hasOpenModal) {
+            showQuickToast('Nueva versión detectada · Actualizando automáticamente...', '✨');
+            setTimeout(() => window.location.reload(), 900);
+          }
+        }
+      } catch (e) {}
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        pollIncomingPayments();
+        checkAutoAppUpdate();
+      }
+    });
 
     async function pollIncomingPayments() {
       if (!sessionToken || !currentUser || currentUser.subscription_status !== 'active') return;
@@ -2789,6 +2819,14 @@
         if (needsDispatchRefresh) {
           if (state.activeTab === 'dispatches') renderDispatchesList();
           if (state.activeTab === 'audit') renderAuditModule();
+          // Sincronizar también stock actualizado en segundo plano
+          try {
+            const bootLive = await api('/api/store/bootstrap');
+            if (Array.isArray(bootLive.products)) {
+              state.products = bootLive.products;
+              if (state.activeTab === 'catalog') renderCatalogList();
+            }
+          } catch (_) {}
         }
       } catch (e) {}
     }
@@ -6754,8 +6792,15 @@
 
     window.addEventListener('DOMContentLoaded', () => {
       if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('/sw.js').catch(() => {});
+        navigator.serviceWorker.register('/sw.js').then(reg => {
+          setInterval(() => { if (!document.hidden) reg.update().catch(() => {}); }, 180000);
+        }).catch(() => {});
+        navigator.serviceWorker.addEventListener('message', (ev) => {
+          if (ev.data && ev.data.type === 'VF_APP_UPDATED') checkAutoAppUpdate();
+        });
       }
+      checkAutoAppUpdate();
+      setInterval(() => { if (!document.hidden) checkAutoAppUpdate(); }, 180000);
 
       const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
       const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);

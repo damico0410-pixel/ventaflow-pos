@@ -135,6 +135,20 @@ def cleanup_expired_auth_tokens(conn):
                 pass
 
 
+def compute_app_build_id():
+    h = hashlib.sha1()
+    for fn in ('server.py', 'index.html', 'tienda.html', 'seguimiento.html', 'admin.html', 'sw.js'):
+        fp = os.path.join(BASE_DIR, fn)
+        try:
+            st = os.stat(fp)
+            h.update(f"{fn}:{st.st_size}:{int(st.st_mtime)}".encode('utf-8'))
+        except Exception:
+            pass
+    return h.hexdigest()[:12]
+
+APP_BUILD_ID = compute_app_build_id()
+
+
 def utc_now():
     return datetime.now(timezone.utc)
 
@@ -2353,6 +2367,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 self.send_json(200, {
                     'ok': True,
                     'version': '12.0-logistics',
+                    'build_id': APP_BUILD_ID,
                     'database': 'postgresql' if IS_POSTGRES else 'sqlite',
                     'db_provider': detect_db_provider(),
                     'mp_platform_configured': bool(cfg.get('PLATFORM_MP_ACCESS_TOKEN') or cfg.get('PLATFORM_MP_PAY_LINK')),
