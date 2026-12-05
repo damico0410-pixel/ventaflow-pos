@@ -288,16 +288,25 @@
           <div id="lps-items-live" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
         </div>
 
-        <!-- REAL PACKING PHOTO PROOF CARD -->
+        <!-- REAL PACKING PHOTO PROOF CARD (DOUBLE ANTI-CLAIM) -->
         <div id="packing-photo-card" class="hidden p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <i data-lucide="camera" class="w-4 h-4 text-emerald-700"></i>
-              <span class="text-xs font-extrabold text-emerald-950">Foto Real de Control de tu Paquete Armado</span>
+              <span class="text-xs font-extrabold text-emerald-950">Fotos Reales de Control de tu Paquete</span>
             </div>
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-200 text-emerald-900">Verificado</span>
           </div>
-          <img id="packing-photo-img" src="" alt="Tu paquete empacado" onclick="window.open(this.src, '_blank')" class="w-full max-h-72 object-contain bg-white rounded-xl border border-emerald-200 cursor-zoom-in shadow-sm">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div id="packing-open-photo-wrap" class="hidden space-y-1">
+              <span class="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 block">📦 1. Contenido antes de sellar</span>
+              <img id="packing-open-photo-img" src="" alt="Contenido de tu paquete" onclick="window.open(this.src, '_blank')" class="w-full max-h-64 object-contain bg-white rounded-xl border border-amber-200 cursor-zoom-in shadow-sm">
+            </div>
+            <div id="packing-closed-photo-wrap" class="hidden space-y-1">
+              <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-800 block">✅ 2. Paquete cerrado listo para envío</span>
+              <img id="packing-photo-img" src="" alt="Tu paquete empacado" onclick="window.open(this.src, '_blank')" class="w-full max-h-64 object-contain bg-white rounded-xl border border-emerald-200 cursor-zoom-in shadow-sm">
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1024,15 +1033,26 @@
           }
         }
 
-        // Packing Photo Proof Card
+        // Packing Photo Proof Card (Double Anti-Claim: Open Contents + Closed Box)
         const pCard = document.getElementById('packing-photo-card');
         const pImg = document.getElementById('packing-photo-img');
+        const pClosedWrap = document.getElementById('packing-closed-photo-wrap');
+        const pOpenImg = document.getElementById('packing-open-photo-img');
+        const pOpenWrap = document.getElementById('packing-open-photo-wrap');
         const safePackUrl = safeUrl(o.packing_photo_media_url);
-        if (pCard && pImg && o.has_packing_photo && safePackUrl) {
-          pImg.src = safePackUrl;
-          pCard.classList.remove('hidden');
-        } else if (pCard) {
-          pCard.classList.add('hidden');
+        const safeOpenUrl = safeUrl(o.packing_open_photo_media_url);
+        const showClosed = Boolean(o.has_packing_photo && safePackUrl);
+        const showOpen = Boolean(o.has_open_packing_photo && safeOpenUrl);
+        if (pClosedWrap && pImg) {
+          if (showClosed) { pImg.src = safePackUrl; pClosedWrap.classList.remove('hidden'); }
+          else pClosedWrap.classList.add('hidden');
+        }
+        if (pOpenWrap && pOpenImg) {
+          if (showOpen) { pOpenImg.src = safeOpenUrl; pOpenWrap.classList.remove('hidden'); }
+          else pOpenWrap.classList.add('hidden');
+        }
+        if (pCard) {
+          pCard.classList.toggle('hidden', !(showClosed || showOpen));
         }
 
         syncPushButtonUI();

@@ -869,6 +869,7 @@ def init_db():
             shipping_carrier TEXT DEFAULT '',
             shipping_tracking TEXT DEFAULT '',
             packing_photo_url TEXT DEFAULT '',
+            packing_open_photo_url TEXT DEFAULT '',
             pack_checked_count INTEGER DEFAULT 0,
             pack_total_count INTEGER DEFAULT 0,
             branch_arrived_at TEXT DEFAULT '',
@@ -976,6 +977,8 @@ def init_db():
         "ALTER TABLE store_profiles ADD COLUMN ca_agreement TEXT DEFAULT ''",
         "ALTER TABLE orders ADD COLUMN customer_email TEXT DEFAULT ''",
         "ALTER TABLE orders ADD COLUMN packing_photo_url TEXT DEFAULT ''",
+        "ALTER TABLE orders ADD COLUMN packing_open_photo_url TEXT DEFAULT ''",
+        "ALTER TABLE store_profiles ADD COLUMN unpaid_cancel_hours INTEGER DEFAULT 0",
         "ALTER TABLE orders ADD COLUMN pack_checked_count INTEGER DEFAULT 0",
         "ALTER TABLE orders ADD COLUMN pack_total_count INTEGER DEFAULT 0",
         "ALTER TABLE orders ADD COLUMN branch_arrived_at TEXT DEFAULT ''",
@@ -2133,6 +2136,70 @@ def sync_correo_argentino_orders(target_user_id=None) -> int:
     return updated_count
 
 
+def auto_release_expired_unpaid_orders(target_user_id=None):
+    """Cancela automáticamente pedidos impagos sin comprobante que superen unpaid_cancel_hours y devuelve su stock."""
+    released = 0
+    conn = get_db()
+    try:
+        if target_user_id is not None:
+            profs = conn.execute(
+                "SELECT user_id, unpaid_cancel_hours FROM store_profiles WHERE user_id = ? AND unpaid_cancel_hours > 0",
+                (target_user_id,)
+            ).fetchall()
+        else:
+            profs = conn.execute(
+                "SELECT user_id, unpaid_cancel_hours FROM store_profiles WHERE unpaid_cancel_hours > 0"
+            ).fetchall()
+        now_dt = datetime.now(timezone.utc)
+        for p in profs:
+            uid = int(p['user_id'])
+            hrs = max(1, min(168, int(p['unpaid_cancel_hours'] or 0)))
+            cutoff = now_dt - timedelta(hours=hrs)
+            with get_merchant_order_lock(uid):
+                pending = conn.execute(
+                    """SELECT * FROM orders
+                       WHERE user_id = ? AND payment_status = 'pending'
+                         AND dispatch_status = 'to_prepare'
+                         AND (transfer_proof_url IS NULL OR transfer_proof_url = '')""",
+                    (uid,)
+                ).fetchall()
+                for o in pending:
+                    raw_ts = str(o['created_at'] or '').strip()
+                    if not raw_ts:
+                        continue
+                    try:
+                        odt = datetime.fromisoformat(raw_ts.replace('Z', '+00:00'))
+                        if odt.tzinfo is None:
+                            odt = odt.replace(tzinfo=timezone.utc)
+                    except Exception:
+                        continue
+                    if odt > cutoff:
+                        continue
+                    restock_order_items(conn, uid, o['items_json'])
+                    tl_json = append_timeline_event(
+                        o['timeline_json'],
+                        'cancelled',
+                        'Reserva liberada automáticamente',
+                        f'Superó {hrs}h sin pago confirmado. El stock regresó automáticamente al catálogo.'
+                    )
+                    conn.execute(
+                        """UPDATE orders
+                           SET dispatch_status = 'cancelled', payment_status = 'cancelled',
+                               subtotal = 0, discount_amount = 0, shipping_cost = 0, tax_amount = 0,
+                               total = 0, total_cost = 0, net_profit = 0, timeline_json = ?
+                           WHERE id = ? AND user_id = ?""",
+                        (tl_json, o['id'], uid)
+                    )
+                    conn.commit()
+                    notify_order_realtime(o['tracking_code'])
+                    released += 1
+    except Exception:
+        pass
+    finally:
+        conn.close()
+    return released
+
+
 def start_keepalive_daemon():
     def _loop():
         try:
@@ -2149,8 +2216,9 @@ def start_keepalive_daemon():
                     cleanup_expired_auth_tokens(c)
                 finally:
                     c.close()
-                if ticks % 2 == 0:  # cada ~18 min sincroniza guías activas con Correo Argentino MiCorreo API
+                if ticks % 2 == 0:  # cada ~18 min sincroniza guías activas con Correo Argentino MiCorreo API y libera reservas impagas vencidas
                     sync_correo_argentino_orders()
+                    auto_release_expired_unpaid_orders()
                 if ticks % 80 == 0:  # cada ~12 horas asegura respaldo diario fresco
                     run_daily_auto_backup()
                 cfg = load_config()
@@ -2885,6 +2953,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                             f"/api/public/media/packing/{order['tracking_code']}?v={hashlib.sha1((order['packing_photo_url'] or '').encode('ascii', errors='ignore')).hexdigest()[:10]}"
                             if ('packing_photo_url' in order.keys() and (order['packing_photo_url'] or '').startswith('data:image/')) else ''
                         ),
+                        'has_open_packing_photo': bool(order['packing_open_photo_url'] if 'packing_open_photo_url' in order.keys() else ''),
+                        'packing_open_photo_media_url': (
+                            f"/api/public/media/packing-open/{order['tracking_code']}?v={hashlib.sha1((order['packing_open_photo_url'] or '').encode('ascii', errors='ignore')).hexdigest()[:10]}"
+                            if ('packing_open_photo_url' in order.keys() and (order['packing_open_photo_url'] or '').startswith('data:image/')) else ''
+                        ),
                         'pack_checked_count': int(order['pack_checked_count'] or 0) if 'pack_checked_count' in order.keys() else 0,
                         'pack_total_count': int(order['pack_total_count'] or 0) if 'pack_total_count' in order.keys() else 0,
                         'branch_arrived_at': (order['branch_arrived_at'] or '') if 'branch_arrived_at' in order.keys() else '',
@@ -2897,6 +2970,38 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 })
             finally:
                 conn.close()
+            return
+
+        # Endpoint binario optimizado para foto real del contenido abierto (anti-reclamos)
+        if path.startswith('/api/public/media/packing-open/'):
+            tcode = re.sub(r'[^A-Z0-9\-]', '', path.split('/')[5].strip().upper())[:24]
+            conn = get_db()
+            try:
+                orow = conn.execute('SELECT packing_open_photo_url FROM orders WHERE tracking_code = ?', (tcode,)).fetchone()
+            finally:
+                conn.close()
+            src = (orow['packing_open_photo_url'] if orow and 'packing_open_photo_url' in orow.keys() else '') or ''
+            m = re.match(r'^data:(image/(?:png|jpeg|jpg|webp));base64,(.+)$', src, re.S)
+            if not m:
+                self.send_json(404, {'error': 'Foto de contenido no disponible'})
+                return
+            etag = f'"{hashlib.sha1(src.encode("ascii", errors="ignore")).hexdigest()[:16]}"'
+            if (self.headers.get('If-None-Match') or '').strip() == etag:
+                self.send_response(304)
+                self.send_security_headers()
+                self.send_header('ETag', etag)
+                self.send_header('Cache-Control', 'public, max-age=86400')
+                self.end_headers()
+                return
+            raw = base64.b64decode(m.group(2))
+            self.send_response(200)
+            self.send_security_headers()
+            self.send_header('Content-Type', m.group(1).replace('jpg', 'jpeg'))
+            self.send_header('ETag', etag)
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
             return
 
         # Endpoint binario optimizado para foto real del paquete empacado
@@ -4185,6 +4290,20 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        # Liberación manual bajo demanda de pedidos impagos vencidos
+        if path == '/api/orders/release-unpaid':
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                uid = user['id']
+            finally:
+                conn.close()
+            released = auto_release_expired_unpaid_orders(target_user_id=uid)
+            self.send_json(200, {'ok': True, 'released': released})
+            return
+
         # Cierre automático de empaque con foto real del paquete cerrado -> pasa solo a 'packed' y avisa al cliente
         if path.startswith('/api/orders/') and path.endswith('/complete-packing'):
             order_id = path.split('/')[3]
@@ -4198,19 +4317,26 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(404, {'error': 'Pedido no encontrado'})
                     return
                 photo_src = sanitize_image_src(body.get('packing_photo_url') or '', max_len=3_000_000)
+                open_photo_src = sanitize_image_src(body.get('packing_open_photo_url') or '', max_len=3_000_000)
                 total_u = max(1, int(body.get('total') or order['pack_total_count'] or 1))
-                det = 'Control de calidad completado con foto del paquete sellado' if photo_src else 'Control de unidades verificado y caja cerrada'
-                tl_json = append_timeline_event(order['timeline_json'], 'packed', 'Paquete empacado y listo para despacho', det)
-                if photo_src:
-                    conn.execute(
-                        "UPDATE orders SET dispatch_status = 'packed', packing_photo_url = ?, pack_checked_count = ?, pack_total_count = ?, timeline_json = ? WHERE id = ? AND user_id = ?",
-                        (photo_src, total_u, total_u, tl_json, order_id, user['id'])
-                    )
+                if photo_src and open_photo_src:
+                    det = 'Control de calidad completado con doble foto (contenido abierto + paquete sellado)'
+                elif photo_src:
+                    det = 'Control de calidad completado con foto del paquete sellado'
+                elif open_photo_src:
+                    det = 'Control de calidad completado con foto del contenido antes de sellar'
                 else:
-                    conn.execute(
-                        "UPDATE orders SET dispatch_status = 'packed', pack_checked_count = ?, pack_total_count = ?, timeline_json = ? WHERE id = ? AND user_id = ?",
-                        (total_u, total_u, tl_json, order_id, user['id'])
-                    )
+                    det = 'Control de unidades verificado y caja cerrada'
+                tl_json = append_timeline_event(order['timeline_json'], 'packed', 'Paquete empacado y listo para despacho', det)
+                conn.execute(
+                    """UPDATE orders
+                       SET dispatch_status = 'packed',
+                           packing_photo_url = CASE WHEN ? != '' THEN ? ELSE packing_photo_url END,
+                           packing_open_photo_url = CASE WHEN ? != '' THEN ? ELSE packing_open_photo_url END,
+                           pack_checked_count = ?, pack_total_count = ?, timeline_json = ?
+                       WHERE id = ? AND user_id = ?""",
+                    (photo_src, photo_src, open_photo_src, open_photo_src, total_u, total_u, tl_json, order_id, user['id'])
+                )
                 conn.commit()
                 updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
                 if updated:
@@ -5537,6 +5663,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     body['wholesale_cart_min_qty'] = max(0, int(body['wholesale_cart_min_qty'] or 0))
                 if 'wholesale_cart_min_amount' in body:
                     body['wholesale_cart_min_amount'] = max(0.0, float(body['wholesale_cart_min_amount'] or 0))
+                if 'unpaid_cancel_hours' in body:
+                    body['unpaid_cancel_hours'] = max(0, min(168, int(body['unpaid_cancel_hours'] or 0)))
 
                 if 'coupons' in body and isinstance(body['coupons'], list):
                     clean_coupons = []
@@ -5553,7 +5681,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol',
                     'tax_label', 'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link',
                     'cash_on_delivery', 'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct',
-                    'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'coupons_json',
+                    'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'unpaid_cancel_hours', 'coupons_json',
                     'shipping_local_rate', 'shipping_regional_rate', 'shipping_patagonia_rate', 'shipping_flat_rate',
                     'shipping_branch_rate', 'free_shipping_min',
                     'allow_pickup', 'next_folio_number', 'receipt_footer_message', 'mp_access_token',
