@@ -462,9 +462,10 @@
           </div>
 
           <div class="grid grid-cols-2 gap-2">
-            <input type="text" id="client-name" oninput="saveSaleDraft()" placeholder="Nombre y Apellido *" class="w-full min-w-0 px-3 py-2 text-xs bg-purple-50/40 border border-purple-200 rounded-xl focus:outline-none focus:border-purple-500 font-semibold">
-            <input type="tel" id="client-phone" oninput="saveSaleDraft()" placeholder="WhatsApp (c/ cód área)" class="w-full min-w-0 px-3 py-2 text-xs bg-purple-50/40 border border-purple-200 rounded-xl focus:outline-none focus:border-purple-500 font-bold text-slate-800">
+            <input type="text" id="client-name" oninput="saveSaleDraft()" placeholder="Nombre Completo *" class="w-full min-w-0 px-3 py-2 text-xs bg-purple-50/40 border border-purple-200 rounded-xl focus:outline-none focus:border-purple-500 font-semibold">
+            <input type="tel" id="client-phone" oninput="saveSaleDraft()" placeholder="Celular / WhatsApp *" class="w-full min-w-0 px-3 py-2 text-xs bg-purple-50/40 border border-purple-200 rounded-xl focus:outline-none focus:border-purple-500 font-bold text-slate-800">
           </div>
+          <input type="email" id="client-email" oninput="saveSaleDraft()" placeholder="Mail del cliente (requerido Correo Argentino)" class="w-full min-w-0 px-3 py-2 text-xs bg-purple-50/40 border border-purple-200 rounded-xl focus:outline-none focus:border-purple-500">
 
           <!-- Selector de Entrega (Domicilio / Sucursal Correo / Retiro) -->
           <div class="grid grid-cols-3 gap-1.5 pt-0.5 text-[11px]">
@@ -482,7 +483,10 @@
             <div class="grid grid-cols-3 gap-1.5">
               <input type="text" id="client-cp" oninput="saveSaleDraft()" placeholder="Cód. Postal" class="w-full min-w-0 px-2.5 py-1.5 text-xs bg-purple-50/40 border border-purple-200 rounded-xl font-mono font-bold">
               <input type="text" id="client-city" oninput="saveSaleDraft()" placeholder="Localidad" class="w-full min-w-0 px-2.5 py-1.5 text-xs bg-purple-50/40 border border-purple-200 rounded-xl">
-              <input type="text" id="client-province" oninput="saveSaleDraft()" placeholder="Provincia" class="w-full min-w-0 px-2.5 py-1.5 text-xs bg-purple-50/40 border border-purple-200 rounded-xl">
+              <input type="text" id="client-province" list="pos-ar-provinces" oninput="saveSaleDraft()" placeholder="Provincia" class="w-full min-w-0 px-2.5 py-1.5 text-xs bg-purple-50/40 border border-purple-200 rounded-xl">
+              <datalist id="pos-ar-provinces">
+                <option value="Ciudad Autónoma de Buenos Aires"></option><option value="Buenos Aires"></option><option value="Catamarca"></option><option value="Chaco"></option><option value="Chubut"></option><option value="Córdoba"></option><option value="Corrientes"></option><option value="Entre Ríos"></option><option value="Formosa"></option><option value="Jujuy"></option><option value="La Pampa"></option><option value="La Rioja"></option><option value="Mendoza"></option><option value="Misiones"></option><option value="Neuquén"></option><option value="Río Negro"></option><option value="Salta"></option><option value="San Juan"></option><option value="San Luis"></option><option value="Santa Cruz"></option><option value="Santa Fe"></option><option value="Santiago del Estero"></option><option value="Tierra del Fuego"></option><option value="Tucumán"></option>
+              </datalist>
             </div>
           </div>
 
@@ -666,9 +670,13 @@
             <span>📮</span>
             <span class="truncate">MiCorreo .CSV</span>
           </button>
-          <button type="button" onclick="openRapidTrackingModal()" class="py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-extrabold rounded-2xl border border-emerald-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
+          <button type="button" onclick="exportOrdersToMiCorreoAPI()" id="btn-export-micorreo-api" class="py-2.5 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-950 font-extrabold rounded-2xl border border-indigo-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
+            <span>🚀</span>
+            <span class="truncate">Enviar a MiCorreo API</span>
+          </button>
+          <button type="button" onclick="openRapidTrackingModal()" class="col-span-2 py-2.5 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-extrabold rounded-2xl border border-emerald-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
             <span>⚡</span>
-            <span class="truncate">Ráfaga de Guías</span>
+            <span class="truncate">Ráfaga de Guías (Escaneo Rápido Correo Argentino)</span>
           </button>
         </div>
 
@@ -3496,6 +3504,7 @@
       const payload = {
         customer_name: document.getElementById('client-name').value.trim() || 'Cliente',
         customer_phone: document.getElementById('client-phone').value.trim(),
+        customer_email: document.getElementById('client-email')?.value.trim() || '',
         customer_address: addrVal,
         customer_postal_code: rawCp,
         customer_city: rawCity,
@@ -4419,6 +4428,12 @@
           : (o.delivery_method === 'branch'
             ? '<span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900">📮 Sucursal Correo</span>'
             : `<span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-sky-100 text-sky-900">🚚 Domicilio${o.customer_postal_code ? ' • CP ' + esc(o.customer_postal_code) : ''}</span>`);
+        const ca7 = (!isCancelled && o.delivery_method !== 'pickup') ? getCorreo7Status(o) : null;
+        const ca7Badge = ca7
+          ? (ca7.ok
+            ? '<span class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">🟢 Correo 7/7 OK</span>'
+            : `<button type="button" onclick="requestMissingCorreoDataWA('${safeId}')" class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300" title="Toca para pedirle al cliente por WhatsApp que complete los datos faltantes">🟡 Falta: ${esc(ca7.missing.slice(0, 2).join(', '))} · 💬 Pedir</button>`)
+          : '';
 
         return `
           <div class="bg-white rounded-3xl p-4 border ${isCancelled ? 'border-slate-200 opacity-70' : 'border-purple-100'} shadow-sm space-y-2.5">
@@ -4429,12 +4444,13 @@
                   <span class="text-[10px] font-mono bg-purple-50 px-1.5 py-0.5 rounded text-purple-600">${esc(o.tracking_code)}</span>
                   ${o.source === 'web_store' ? '<span class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-violet-100 text-violet-800">🌐 App Cliente</span>' : ''}
                   ${delBadge}
+                  ${ca7Badge}
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isCancelled ? 'bg-rose-100 text-rose-800' : (isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800')}">
                     ${isCancelled ? 'Anulado ✕' : (isPaid ? 'Abonado ✅' : 'Pend. Abono ⏳')}
                   </span>
                 </div>
                 <p class="font-bold text-slate-900 mt-1 truncate">${esc(o.customer_name)} ${o.customer_phone ? '• ' + esc(o.customer_phone) : ''}</p>
-                ${o.customer_address ? `<p class="text-[10px] text-slate-500 leading-snug">📍 ${esc(o.customer_address)}</p>` : ''}
+                ${o.customer_address ? `<p class="text-[10px] text-slate-500 leading-snug">📍 ${esc(o.customer_address)}${o.customer_email ? ' · ✉️ ' + esc(o.customer_email) : ''}</p>` : ''}
               </div>
               <span class="font-black text-sm text-purple-800 shrink-0">${esc(formatCurrency(o.total))}</span>
             </div>
@@ -4733,38 +4749,105 @@
       showQuickToast(`Datos de ${o.customer_name} copiados para Correo Argentino`, '📋');
     }
 
+    const AR_PROV_ISO = {
+      'caba': 'C', 'capital federal': 'C', 'ciudad autonoma de buenos aires': 'C',
+      'buenos aires': 'B', 'bs as': 'B', 'gba': 'B', 'amba': 'B',
+      'catamarca': 'K', 'chaco': 'H', 'chubut': 'U', 'cordoba': 'X',
+      'corrientes': 'W', 'entre rios': 'E', 'formosa': 'P', 'jujuy': 'Y',
+      'la pampa': 'L', 'la rioja': 'F', 'mendoza': 'M', 'misiones': 'N',
+      'neuquen': 'Q', 'rio negro': 'R', 'salta': 'A', 'san juan': 'J',
+      'san luis': 'D', 'santa cruz': 'Z', 'santa fe': 'S', 'santiago del estero': 'G',
+      'tierra del fuego': 'V', 'tucuman': 'T'
+    };
+
+    function getArProvinceIso(raw) {
+      const norm = String(raw || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (AR_PROV_ISO[norm]) return AR_PROV_ISO[norm];
+      for (const [k, v] of Object.entries(AR_PROV_ISO)) {
+        if (norm.includes(k)) return v;
+      }
+      return '';
+    }
+
+    function getCorreo7Status(o) {
+      const missing = [];
+      const cname = String(o.customer_name || '').trim();
+      if (cname.length < 3 || cname.toLowerCase() === 'cliente') missing.push('Nombre');
+      if (o.delivery_method === 'branch' && String(o.branch_name || '').trim().length < 3) missing.push('Sucursal');
+      else if (o.delivery_method === 'delivery' && String(o.customer_address || '').trim().length < 4) missing.push('Dirección');
+      if (!getArProvinceIso(o.customer_province)) missing.push('Provincia');
+      if (String(o.customer_city || '').trim().length < 2) missing.push('Localidad');
+      const cpM = String(o.customer_postal_code || '').match(/(\d{4})/);
+      if (!cpM) missing.push('CP');
+      const em = String(o.customer_email || '').trim();
+      if (!em || !em.includes('@') || !em.split('@')[1]?.includes('.')) missing.push('Mail');
+      if (String(o.customer_phone || '').replace(/\D/g, '').length < 8) missing.push('Celular');
+      return { ok: missing.length === 0, missing, score: Math.max(0, 7 - missing.length) };
+    }
+
+    function requestMissingCorreoDataWA(orderId) {
+      const o = state.orders.find(x => x.id === orderId);
+      if (!o) return;
+      const st = getCorreo7Status(o);
+      const trackUrl = `${window.location.origin}/seguimiento.html?code=${encodeURIComponent(o.tracking_code)}`;
+      const msg = `¡Hola ${o.customer_name || ''}! Para despachar tu pedido ${o.folio_number} por Correo Argentino nos falta confirmar: *${st.missing.join(', ')}*. Por favor complétalo en 10 segundos desde este link seguro:\n${trackUrl}`;
+      const cleanPhone = String(o.customer_phone || '').replace(/\D/g, '');
+      window.open(cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}` : `https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+    }
+
+    async function exportOrdersToMiCorreoAPI() {
+      const btn = document.getElementById('btn-export-micorreo-api');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await api('/api/orders/export-micorreo-api', { method: 'POST', body: '{}' });
+        const imp = res.imported_count || 0;
+        const sk = (res.skipped || []).length;
+        showQuickToast(`MiCorreo API: ${imp} enviados${sk ? `, ${sk} con datos faltantes` : ''}`, '🚀');
+        if (sk > 0) {
+          alert(`Enviados a MiCorreo: ${imp}\nOmitidos por datos faltantes (7/7):\n` + res.skipped.map(x => `• ${x.folio}: falta ${x.missing.join(', ')}`).join('\n'));
+        }
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     function exportMiCorreoCSV() {
       const targets = state.orders.filter(o =>
         o.dispatch_status !== 'cancelled' &&
-        (o.dispatch_status === 'to_prepare' || o.dispatch_status === 'packed') &&
+        (o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing' || o.dispatch_status === 'packed') &&
         o.delivery_method !== 'pickup'
       );
       if (!targets.length) {
-        alert('No hay pedidos pendientes de envío (Por Preparar o Empacado) para exportar a Correo Argentino.');
+        alert('No hay pedidos pendientes de envío (Por Preparar, Armando o Empacado) para exportar a Correo Argentino.');
         return;
       }
       const csvEsc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const rows = [[
-        'Folio', 'Codigo_Seguimiento_Tienda', 'Modalidad_Entrega', 'Nombre_Destinatario',
-        'Telefono', 'Direccion_o_Sucursal', 'Localidad', 'Provincia', 'Codigo_Postal_Destino',
-        'Sucursal_Correo', 'CP_Origen_Tienda', 'Estado_Pago', 'Valor_Declarado', 'Observaciones'
+        'Folio', 'Codigo_Seguimiento', 'Tipo_Entrega_CA', 'Nombre_Completo',
+        'Mail', 'Celular', 'Sucursal_Correo_Argentino', 'Direccion_Calle_Altura',
+        'Localidad', 'Provincia', 'Codigo_Provincia_CA', 'Codigo_Postal',
+        'Peso_g', 'Largo_cm', 'Ancho_cm', 'Alto_cm', 'Valor_Declarado', 'Semáforo_7_7'
       ]];
       targets.forEach(o => {
+        const st7 = getCorreo7Status(o);
         rows.push([
           o.folio_number,
           o.tracking_code,
-          o.delivery_method === 'branch' ? 'SUCURSAL' : 'DOMICILIO',
-          o.customer_name,
-          o.customer_phone || '',
+          o.delivery_method === 'branch' ? 'SUCURSAL (S)' : 'DOMICILIO (D)',
+          o.customer_name || '',
+          o.customer_email || '',
+          String(o.customer_phone || '').replace(/\D/g, ''),
+          o.branch_name || '',
           o.customer_address || '',
           o.customer_city || '',
           o.customer_province || '',
+          getArProvinceIso(o.customer_province),
           o.customer_postal_code || '',
-          o.branch_name || '',
-          state.profile.origin_postal_code || '',
-          o.payment_status === 'paid' ? 'ABONADO' : 'PENDIENTE',
+          500, 20, 15, 10,
           Number(o.total || 0),
-          o.notes || ''
+          st7.ok ? 'OK 7/7' : ('Falta: ' + st7.missing.join(', '))
         ]);
       });
       const content = '\uFEFF' + rows.map(r => r.map(csvEsc).join(';')).join('\r\n');
@@ -4772,7 +4855,7 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `MiCorreo_Envios_${new Date().toISOString().slice(0, 10)}.csv`;
+      a.download = `MiCorreo_Oficial_${new Date().toISOString().slice(0, 10)}.csv`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2500);
     }

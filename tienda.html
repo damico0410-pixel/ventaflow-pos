@@ -379,19 +379,14 @@
           </div>
 
           <div>
-            <label class="text-xs font-semibold text-slate-600 block mb-1">Correo electrónico (opcional, para recibir tu comprobante)</label>
-            <input type="email" id="co-email" maxlength="120" placeholder="Ej: valentina@correo.com" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
+            <label class="text-xs font-semibold text-slate-600 block mb-1">Mail (requerido para Correo Argentino y comprobante) <span id="co-email-req-star">*</span></label>
+            <input type="email" id="co-email" required maxlength="120" placeholder="Ej: valentina@correo.com" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
           </div>
 
           <div id="co-address-wrap" class="space-y-3">
             <div id="co-street-box">
               <label class="text-xs font-semibold text-slate-600 block mb-1">Calle, Altura, Piso y Departamento *</label>
               <input type="text" id="co-address" maxlength="180" placeholder="Ej: Av. Santa Fe 2450, Piso 3 B" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
-            </div>
-
-            <div id="co-branch-box" class="hidden">
-              <label class="text-xs font-semibold text-slate-600 block mb-1">Sucursal de Correo Argentino donde retiras *</label>
-              <input type="text" id="co-branch-name" maxlength="120" placeholder="Ej: Sucursal Rosario Centro" class="w-full px-3.5 py-2.5 bg-amber-50/50 focus:bg-white border border-amber-300 rounded-xl font-medium focus:outline-none">
             </div>
 
             <div class="grid grid-cols-2 gap-3">
@@ -408,7 +403,41 @@
 
             <div>
               <label class="text-xs font-semibold text-slate-600 block mb-1">Provincia *</label>
-              <input type="text" id="co-province" oninput="updateCartBar()" maxlength="70" placeholder="Ej: Buenos Aires, Córdoba, Santa Fe..." class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
+              <input type="text" id="co-province" list="ar-provinces-list" oninput="updateCartBar()" onchange="loadCorreoAgenciesForCheckout()" maxlength="70" placeholder="Selecciona o escribe tu provincia..." class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
+              <datalist id="ar-provinces-list">
+                <option value="Ciudad Autónoma de Buenos Aires"></option>
+                <option value="Buenos Aires"></option>
+                <option value="Catamarca"></option>
+                <option value="Chaco"></option>
+                <option value="Chubut"></option>
+                <option value="Córdoba"></option>
+                <option value="Corrientes"></option>
+                <option value="Entre Ríos"></option>
+                <option value="Formosa"></option>
+                <option value="Jujuy"></option>
+                <option value="La Pampa"></option>
+                <option value="La Rioja"></option>
+                <option value="Mendoza"></option>
+                <option value="Misiones"></option>
+                <option value="Neuquén"></option>
+                <option value="Río Negro"></option>
+                <option value="Salta"></option>
+                <option value="San Juan"></option>
+                <option value="San Luis"></option>
+                <option value="Santa Cruz"></option>
+                <option value="Santa Fe"></option>
+                <option value="Santiago del Estero"></option>
+                <option value="Tierra del Fuego"></option>
+                <option value="Tucumán"></option>
+              </datalist>
+            </div>
+
+            <div id="co-branch-box" class="hidden space-y-2">
+              <label class="text-xs font-semibold text-slate-600 block">Sucursal de Correo Argentino más cercana (nombre y dirección) *</label>
+              <select id="co-branch-select" onchange="onSelectCorreoAgency(this.value)" class="hidden w-full px-3.5 py-2.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-none">
+                <option value="">Elegir sucursal oficial de Correo Argentino...</option>
+              </select>
+              <input type="text" id="co-branch-name" maxlength="120" placeholder="Ej: Sucursal Palermo — Av. Santa Fe 3120" class="w-full px-3.5 py-2.5 bg-amber-50/50 focus:bg-white border border-amber-300 rounded-xl font-medium focus:outline-none">
             </div>
           </div>
 
@@ -841,6 +870,9 @@
       const provInp = document.getElementById('co-province');
       const delExp = document.getElementById('delivery-explain-text');
 
+      const emailInp = document.getElementById('co-email');
+      const emailStar = document.getElementById('co-email-req-star');
+
       if (selectedDelivery === 'pickup') {
         addrWrap.classList.add('hidden');
         streetInp.required = false;
@@ -848,6 +880,8 @@
         cpInp.required = false;
         cityInp.required = false;
         provInp.required = false;
+        if (emailInp) emailInp.required = false;
+        if (emailStar) emailStar.classList.add('hidden');
         if (delExp) delExp.innerText = `🏪 Retiras sin costo de envío en ${store?.address || 'el punto de entrega acordado con la tienda'}.`;
       } else if (selectedDelivery === 'branch') {
         addrWrap.classList.remove('hidden');
@@ -858,7 +892,10 @@
         cpInp.required = true;
         cityInp.required = true;
         provInp.required = true;
-        if (delExp) delExp.innerText = `📮 Enviamos tu paquete a la Sucursal de Correo Argentino que elijas (${fmt(store?.shipping_branch_rate || 0)}).`;
+        if (emailInp) emailInp.required = true;
+        if (emailStar) emailStar.classList.remove('hidden');
+        if (delExp) delExp.innerText = `📮 Enviamos tu paquete a la Sucursal de Correo Argentino más cercana que elijas (${fmt(store?.shipping_branch_rate || 0)}).`;
+        loadCorreoAgenciesForCheckout();
       } else {
         addrWrap.classList.remove('hidden');
         streetBox.classList.remove('hidden');
@@ -868,8 +905,47 @@
         cpInp.required = true;
         cityInp.required = true;
         provInp.required = true;
+        if (emailInp) emailInp.required = true;
+        if (emailStar) emailStar.classList.remove('hidden');
         if (delExp) delExp.innerText = `🚚 Enviamos directamente a la puerta de tu domicilio (${Number(store?.shipping_flat_rate) > 0 ? fmt(store.shipping_flat_rate) : 'Sin cargo de envío'}).`;
       }
+      updateCartBar();
+    }
+
+    let _caAgenciesList = [];
+    async function loadCorreoAgenciesForCheckout() {
+      const sel = document.getElementById('co-branch-select');
+      if (!sel) return;
+      const prov = (document.getElementById('co-province')?.value || '').trim();
+      try {
+        const qs = new URLSearchParams();
+        if (prov) qs.set('province', prov);
+        if (store?.slug) qs.set('slug', store.slug);
+        const resp = await fetch(`/api/public/correo-argentino/agencies?${qs.toString()}`);
+        const data = await resp.json();
+        _caAgenciesList = Array.isArray(data.agencies) ? data.agencies : [];
+        if (_caAgenciesList.length) {
+          sel.innerHTML = '<option value="">📮 Elegir sucursal oficial de Correo Argentino...</option>' +
+            _caAgenciesList.map((a, i) => `<option value="${i}">${esc(a.name)}${a.address ? ' — ' + esc(a.address) : ''} (${esc(a.city || a.province)})</option>`).join('');
+          sel.classList.remove('hidden');
+        } else {
+          sel.classList.add('hidden');
+        }
+      } catch (e) {}
+    }
+
+    function onSelectCorreoAgency(idxStr) {
+      const idx = parseInt(idxStr, 10);
+      const ag = _caAgenciesList[idx];
+      if (!ag) return;
+      const brInp = document.getElementById('co-branch-name');
+      const cityInp = document.getElementById('co-city');
+      const cpInp = document.getElementById('co-cp');
+      const provInp = document.getElementById('co-province');
+      if (brInp) brInp.value = `${ag.name}${ag.address ? ' — ' + ag.address : ''}`;
+      if (cityInp && ag.city) cityInp.value = ag.city;
+      if (cpInp && ag.cp) { cpInp.value = ag.cp; onPostalCodeInput(ag.cp); }
+      if (provInp && ag.province) provInp.value = ag.province;
       updateCartBar();
     }
 
@@ -1318,6 +1394,7 @@
       }
       if (autoProv && provInp && !provInp.value.trim()) {
         provInp.value = autoProv;
+        if (selectedDelivery === 'branch') loadCorreoAgenciesForCheckout();
       }
       updateCartBar();
     }

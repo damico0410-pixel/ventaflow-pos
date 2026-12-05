@@ -902,6 +902,7 @@ def init_db():
         "ALTER TABLE products ADD COLUMN image_url TEXT DEFAULT ''",
         "ALTER TABLE products ADD COLUMN variants_json TEXT DEFAULT '[]'",
         "ALTER TABLE customers ADD COLUMN postal_code TEXT DEFAULT ''",
+        "ALTER TABLE customers ADD COLUMN email TEXT DEFAULT ''",
         "ALTER TABLE customers ADD COLUMN city TEXT DEFAULT ''",
         "ALTER TABLE customers ADD COLUMN province TEXT DEFAULT ''",
         "ALTER TABLE customers ADD COLUMN orders_count INTEGER DEFAULT 1",
@@ -1492,6 +1493,337 @@ def send_stage_notification_async(to_email: str, store_name: str, folio: str, tr
     threading.Thread(target=_worker, daemon=True).start()
 
 
+AR_PROVINCES = [
+    ("C", "Ciudad Autónoma de Buenos Aires", ("caba", "capital federal", "ciudad autonoma de buenos aires", "cap fed")),
+    ("B", "Buenos Aires", ("buenos aires", "bs as", "bsas", "gba", "amba", "provincia de buenos aires", "pba")),
+    ("K", "Catamarca", ("catamarca",)),
+    ("H", "Chaco", ("chaco",)),
+    ("U", "Chubut", ("chubut",)),
+    ("X", "Córdoba", ("cordoba", "cba")),
+    ("W", "Corrientes", ("corrientes",)),
+    ("E", "Entre Ríos", ("entre rios",)),
+    ("P", "Formosa", ("formosa",)),
+    ("Y", "Jujuy", ("jujuy",)),
+    ("L", "La Pampa", ("la pampa",)),
+    ("F", "La Rioja", ("la rioja",)),
+    ("M", "Mendoza", ("mendoza", "mza")),
+    ("N", "Misiones", ("misiones",)),
+    ("Q", "Neuquén", ("neuquen", "nqn")),
+    ("R", "Río Negro", ("rio negro", "bariloche")),
+    ("A", "Salta", ("salta",)),
+    ("J", "San Juan", ("san juan",)),
+    ("D", "San Luis", ("san luis",)),
+    ("Z", "Santa Cruz", ("santa cruz",)),
+    ("S", "Santa Fe", ("santa fe", "rosario")),
+    ("G", "Santiago del Estero", ("santiago del estero", "sde")),
+    ("V", "Tierra del Fuego", ("tierra del fuego", "ushuaia", "rio grande")),
+    ("T", "Tucumán", ("tucuman",)),
+]
+
+CA_CURATED_AGENCIES = [
+    {"code": "C0001", "name": "Sucursal Correo Argentino Centro (CABA)", "address": "Av. Corrientes 526", "city": "Microcentro", "cp": "1043", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0014", "name": "Sucursal Correo Argentino Palermo", "address": "Av. Santa Fe 3120", "city": "Palermo", "cp": "1425", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0025", "name": "Sucursal Correo Argentino Belgrano", "address": "Av. Cabildo 1880", "city": "Belgrano", "cp": "1428", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0030", "name": "Sucursal Correo Argentino Flores", "address": "Av. Rivadavia 6640", "city": "Flores", "cp": "1406", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0042", "name": "Sucursal Correo Argentino Caballito", "address": "Av. Rivadavia 5120", "city": "Caballito", "cp": "1424", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "B1900", "name": "Sucursal Correo Argentino La Plata Centro", "address": "Calle 4 y Av. 51", "city": "La Plata", "cp": "1900", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B7600", "name": "Sucursal Correo Argentino Mar del Plata", "address": "Av. Pedro Luro 2460", "city": "Mar del Plata", "cp": "7600", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1708", "name": "Sucursal Correo Argentino Morón", "address": "Alte. Brown 946", "city": "Morón", "cp": "1708", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1832", "name": "Sucursal Correo Argentino Lomas de Zamora", "address": "Laprida 255", "city": "Lomas de Zamora", "cp": "1832", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1642", "name": "Sucursal Correo Argentino San Isidro", "address": "Belgrano 240", "city": "San Isidro", "cp": "1642", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1878", "name": "Sucursal Correo Argentino Quilmes", "address": "Rivadavia 285", "city": "Quilmes", "cp": "1878", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B8000", "name": "Sucursal Correo Argentino Bahía Blanca", "address": "Moreno 34", "city": "Bahía Blanca", "cp": "8000", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "X5000", "name": "Sucursal Correo Argentino Córdoba Central", "address": "Av. Colón 210", "city": "Córdoba", "cp": "5000", "province_code": "X", "province": "Córdoba"},
+    {"code": "X5001", "name": "Sucursal Correo Argentino Nueva Córdoba", "address": "Av. Hipólito Yrigoyen 140", "city": "Córdoba", "cp": "5000", "province_code": "X", "province": "Córdoba"},
+    {"code": "X5800", "name": "Sucursal Correo Argentino Río Cuarto", "address": "General Paz 636", "city": "Río Cuarto", "cp": "5800", "province_code": "X", "province": "Córdoba"},
+    {"code": "S2000", "name": "Sucursal Correo Argentino Rosario Central", "address": "Córdoba 721", "city": "Rosario", "cp": "2000", "province_code": "S", "province": "Santa Fe"},
+    {"code": "S3000", "name": "Sucursal Correo Argentino Santa Fe Capital", "address": "Av. 27 de Febrero 2331", "city": "Santa Fe", "cp": "3000", "province_code": "S", "province": "Santa Fe"},
+    {"code": "M5500", "name": "Sucursal Correo Argentino Mendoza Central", "address": "Av. San Martín 1098", "city": "Mendoza", "cp": "5500", "province_code": "M", "province": "Mendoza"},
+    {"code": "T4000", "name": "Sucursal Correo Argentino San Miguel de Tucumán", "address": "25 de Mayo 252", "city": "San Miguel de Tucumán", "cp": "4000", "province_code": "T", "province": "Tucumán"},
+    {"code": "A4400", "name": "Sucursal Correo Argentino Salta Capital", "address": "Deán Funes 140", "city": "Salta", "cp": "4400", "province_code": "A", "province": "Salta"},
+    {"code": "Q8300", "name": "Sucursal Correo Argentino Neuquén Capital", "address": "Rivadavia 155", "city": "Neuquén", "cp": "8300", "province_code": "Q", "province": "Neuquén"},
+    {"code": "R8400", "name": "Sucursal Correo Argentino Bariloche", "address": "Moreno 175", "city": "San Carlos de Bariloche", "cp": "8400", "province_code": "R", "province": "Río Negro"},
+    {"code": "U9000", "name": "Sucursal Correo Argentino Comodoro Rivadavia", "address": "San Martín 301", "city": "Comodoro Rivadavia", "cp": "9000", "province_code": "U", "province": "Chubut"},
+    {"code": "E3100", "name": "Sucursal Correo Argentino Paraná", "address": "25 de Mayo 101", "city": "Paraná", "cp": "3100", "province_code": "E", "province": "Entre Ríos"},
+    {"code": "W3400", "name": "Sucursal Correo Argentino Corrientes", "address": "San Juan 699", "city": "Corrientes", "cp": "3400", "province_code": "W", "province": "Corrientes"},
+    {"code": "N3300", "name": "Sucursal Correo Argentino Posadas", "address": "Bolívar 1919", "city": "Posadas", "cp": "3300", "province_code": "N", "province": "Misiones"},
+    {"code": "H3500", "name": "Sucursal Correo Argentino Resistencia", "address": "Av. Sarmiento 199", "city": "Resistencia", "cp": "3500", "province_code": "H", "province": "Chaco"},
+    {"code": "J5400", "name": "Sucursal Correo Argentino San Juan", "address": "Av. José Ignacio de la Roza 259", "city": "San Juan", "cp": "5400", "province_code": "J", "province": "San Juan"},
+    {"code": "D5700", "name": "Sucursal Correo Argentino San Luis", "address": "Av. Illia 298", "city": "San Luis", "cp": "5700", "province_code": "D", "province": "San Luis"},
+    {"code": "Y4600", "name": "Sucursal Correo Argentino San Salvador de Jujuy", "address": "Independencia 290", "city": "San Salvador de Jujuy", "cp": "4600", "province_code": "Y", "province": "Jujuy"},
+    {"code": "G4200", "name": "Sucursal Correo Argentino Santiago del Estero", "address": "Buenos Aires 198", "city": "Santiago del Estero", "cp": "4200", "province_code": "G", "province": "Santiago del Estero"},
+    {"code": "L6300", "name": "Sucursal Correo Argentino Santa Rosa", "address": "Hilario Lagos 250", "city": "Santa Rosa", "cp": "6300", "province_code": "L", "province": "La Pampa"},
+    {"code": "K4700", "name": "Sucursal Correo Argentino Catamarca", "address": "San Martín 753", "city": "San Fernando del Valle de Catamarca", "cp": "4700", "province_code": "K", "province": "Catamarca"},
+    {"code": "F5300", "name": "Sucursal Correo Argentino La Rioja", "address": "Av. Perón 258", "city": "La Rioja", "cp": "5300", "province_code": "F", "province": "La Rioja"},
+    {"code": "P3600", "name": "Sucursal Correo Argentino Formosa", "address": "25 de Mayo 310", "city": "Formosa", "cp": "3600", "province_code": "P", "province": "Formosa"},
+    {"code": "Z9400", "name": "Sucursal Correo Argentino Río Gallegos", "address": "Av. Kirchner 893", "city": "Río Gallegos", "cp": "9400", "province_code": "Z", "province": "Santa Cruz"},
+    {"code": "V9410", "name": "Sucursal Correo Argentino Ushuaia", "address": "San Martín 499", "city": "Ushuaia", "cp": "9410", "province_code": "V", "province": "Tierra del Fuego"},
+]
+
+_CA_AGENCY_CACHE = {}
+_ORDER_SSE_LOCK = threading.Lock()
+_ORDER_SSE_WAITERS = {}
+_CA_MANUAL_SYNC_COOLDOWN = {}
+
+
+def notify_order_realtime(tracking_code: str):
+    code = str(tracking_code or '').strip().upper()
+    if not code:
+        return
+    with _ORDER_SSE_LOCK:
+        waiters = list(_ORDER_SSE_WAITERS.get(code) or [])
+    for ev in waiters:
+        try:
+            ev.set()
+        except Exception:
+            pass
+
+
+def normalize_ar_province(raw: str):
+    s = slugify(raw or '').replace('-', ' ').strip()
+    if not s:
+        return '', ''
+    up = str(raw or '').strip().upper()
+    for code, cname, aliases in AR_PROVINCES:
+        if up == code or s == slugify(cname).replace('-', ' ') or s in aliases:
+            return cname, code
+    for code, cname, aliases in AR_PROVINCES:
+        if any(a in s for a in aliases):
+            return cname, code
+    return str(raw or '').strip(), ''
+
+
+def normalize_ar_phone(raw: str) -> str:
+    digits = re.sub(r'\D', '', str(raw or ''))
+    if digits.startswith('549') and len(digits) >= 12:
+        return digits
+    if digits.startswith('54') and len(digits) >= 11:
+        return '549' + digits[2:]
+    if digits.startswith('0'):
+        digits = digits[1:]
+    return digits
+
+
+def validate_correo_argentino_7(order_dict: dict) -> dict:
+    del_m = str(order_dict.get('delivery_method') or 'delivery')
+    cname = str(order_dict.get('customer_name') or '').strip()
+    branch = str(order_dict.get('branch_name') or '').strip()
+    addr = str(order_dict.get('customer_address') or '').strip()
+    prov_raw = str(order_dict.get('customer_province') or '').strip()
+    city = str(order_dict.get('customer_city') or '').strip()
+    cp_raw = str(order_dict.get('customer_postal_code') or '').strip()
+    email = str(order_dict.get('customer_email') or '').strip()
+    phone = str(order_dict.get('customer_phone') or '').strip()
+
+    prov_name, prov_code = normalize_ar_province(prov_raw)
+    cp_m = re.search(r'(\d{4})', cp_raw)
+    cp4 = cp_m.group(1) if cp_m else ''
+    phone_digits = re.sub(r'\D', '', phone)
+
+    missing = []
+    if len(cname) < 3 or cname.lower() == 'cliente':
+        missing.append('Nombre Completo')
+    if del_m == 'branch':
+        if len(branch) < 3:
+            missing.append('Sucursal Correo Argentino')
+    elif del_m == 'delivery':
+        if len(addr) < 4:
+            missing.append('Dirección')
+    if not prov_code:
+        missing.append('Provincia')
+    if len(city) < 2:
+        missing.append('Localidad')
+    if not cp4 or not (1000 <= int(cp4) <= 9499):
+        missing.append('Código Postal')
+    if not email or '@' not in email or '.' not in email.split('@')[-1]:
+        missing.append('Mail')
+    if len(phone_digits) < 8:
+        missing.append('Celular')
+
+    return {
+        'ok': len(missing) == 0,
+        'missing': missing,
+        'score': max(0, 7 - len(missing)),
+        'province_name': prov_name,
+        'province_code': prov_code,
+        'cp4': cp4,
+        'phone_clean': normalize_ar_phone(phone),
+    }
+
+
+def fetch_micorreo_agencies(province_raw: str = '', ca_user: str = '', ca_pass: str = '', ca_agreement: str = ''):
+    _, prov_code = normalize_ar_province(province_raw)
+    cache_key = f"{ca_user or 'curated'}:{prov_code or 'ALL'}"
+    now_t = time.time()
+    cached = _CA_AGENCY_CACHE.get(cache_key)
+    if cached and (now_t - cached['at']) < 1800:
+        return cached['source'], cached['agencies']
+
+    if ca_user and ca_pass and prov_code:
+        try:
+            cred_b64 = base64.b64encode(f"{ca_user}:{ca_pass}".encode('utf-8')).decode('ascii')
+            t_req = urllib.request.Request(
+                'https://api.correoargentino.com.ar/micorreo/v1/token',
+                data=b'',
+                headers={'Authorization': f'Basic {cred_b64}', 'User-Agent': 'VentaFlow-Logistics/13.0'},
+                method='POST'
+            )
+            with urllib.request.urlopen(t_req, timeout=10) as t_rs:
+                jwt_tok = json.loads(t_rs.read().decode('utf-8')).get('token', '')
+            if jwt_tok:
+                qs = f"provinceCode={prov_code}"
+                if ca_agreement:
+                    qs = f"customerId={urllib.parse.quote(ca_agreement)}&{qs}"
+                a_req = urllib.request.Request(
+                    f"https://api.correoargentino.com.ar/micorreo/v1/agencies?{qs}",
+                    headers={'Authorization': f'Bearer {jwt_tok}', 'User-Agent': 'VentaFlow-Logistics/13.0'},
+                    method='GET'
+                )
+                with urllib.request.urlopen(a_req, timeout=10) as a_rs:
+                    raw_ag = json.loads(a_rs.read().decode('utf-8'))
+                items = raw_ag if isinstance(raw_ag, list) else (raw_ag.get('agencies') or [])
+                out = []
+                for ag in items[:120]:
+                    loc = ag.get('location') or {}
+                    adr = loc.get('address') or {}
+                    st_name = adr.get('streetName') or ''
+                    st_num = adr.get('streetNumber') or ''
+                    out.append({
+                        'code': str(ag.get('code') or '').strip(),
+                        'name': str(ag.get('name') or 'Sucursal Correo Argentino').strip(),
+                        'address': f"{st_name} {st_num}".strip(),
+                        'city': str(adr.get('city') or adr.get('locality') or '').strip(),
+                        'cp': str(adr.get('postalCode') or '').strip(),
+                        'province_code': prov_code,
+                        'province': normalize_ar_province(prov_code)[0],
+                    })
+                if out:
+                    _CA_AGENCY_CACHE[cache_key] = {'at': now_t, 'source': 'micorreo_live', 'agencies': out}
+                    return 'micorreo_live', out
+        except Exception:
+            pass
+
+    fallback = [a for a in CA_CURATED_AGENCIES if not prov_code or a['province_code'] == prov_code]
+    _CA_AGENCY_CACHE[cache_key] = {'at': now_t, 'source': 'curated_ar', 'agencies': fallback}
+    return 'curated_ar', fallback
+
+
+def import_orders_to_micorreo_api(conn, user_id: int, order_ids=None) -> dict:
+    prof = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (user_id,)).fetchone()
+    if not prof:
+        return {'ok': False, 'error': 'Perfil de tienda no encontrado.'}
+    ca_user = (prof['ca_api_user'] or '').strip()
+    ca_pass = decrypt_secret(prof['ca_api_pass'] or '', conn).strip()
+    ca_agr = (prof['ca_agreement'] or '').strip()
+    if not (ca_user and ca_pass):
+        return {
+            'ok': False,
+            'needs_credentials': True,
+            'error': 'Configura tu Usuario y Clave API de MiCorreo en Configuración → Correo Argentino para importar directo (o usa el botón MiCorreo .CSV oficial).'
+        }
+    if order_ids:
+        placeholders = ','.join(['?'] * len(order_ids[:30]))
+        rows = conn.execute(
+            f"SELECT * FROM orders WHERE user_id = ? AND dispatch_status != 'cancelled' AND delivery_method != 'pickup' AND id IN ({placeholders})",
+            [user_id] + [str(x) for x in order_ids[:30]]
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM orders WHERE user_id = ? AND dispatch_status IN ('to_prepare', 'preparing', 'packed') AND delivery_method != 'pickup' ORDER BY created_at ASC LIMIT 30",
+            (user_id,)
+        ).fetchall()
+
+    if not rows:
+        return {'ok': False, 'error': 'No hay pedidos pendientes de envío para importar a MiCorreo.'}
+
+    try:
+        cred_b64 = base64.b64encode(f"{ca_user}:{ca_pass}".encode('utf-8')).decode('ascii')
+        t_req = urllib.request.Request(
+            'https://api.correoargentino.com.ar/micorreo/v1/token',
+            data=b'',
+            headers={'Authorization': f'Basic {cred_b64}', 'User-Agent': 'VentaFlow-Logistics/13.0'},
+            method='POST'
+        )
+        with urllib.request.urlopen(t_req, timeout=12) as t_rs:
+            jwt_tok = json.loads(t_rs.read().decode('utf-8')).get('token', '')
+        if not jwt_tok:
+            return {'ok': False, 'error': 'Correo Argentino no devolvió token de sesión. Verifica tus credenciales MiCorreo.'}
+    except Exception as e:
+        return {'ok': False, 'error': f'No se pudo autenticar con MiCorreo API: {e}'}
+
+    imported = []
+    skipped = []
+    errors = []
+    for o in rows:
+        od = dict(o)
+        val = validate_correo_argentino_7(od)
+        if not val['ok']:
+            skipped.append({'folio': od['folio_number'], 'tracking_code': od['tracking_code'], 'missing': val['missing']})
+            continue
+        is_branch = od.get('delivery_method') == 'branch'
+        street_raw = str(od.get('customer_address') or '').split(',')[0].strip()
+        m_st = re.match(r'^(.+?)\s+(\d+)(.*)$', street_raw)
+        st_name = (m_st.group(1) if m_st else street_raw)[:60] or 'Sin Calle'
+        st_num = (m_st.group(2) if m_st else '0')[:10]
+        payload = {
+            'customerId': ca_agr,
+            'extOrderId': od['tracking_code'],
+            'orderNumber': od['folio_number'].lstrip('#'),
+            'sender': {
+                'name': (prof['name'] or 'Tienda')[:60],
+                'phone': normalize_ar_phone(prof['phone'] or ''),
+                'originAddress': {
+                    'streetName': (prof['address'] or 'Av. Principal')[:60],
+                    'streetNumber': '100',
+                    'city': (prof['origin_province'] or 'CABA')[:40],
+                    'provinceCode': normalize_ar_province(prof['origin_province'] or 'CABA')[1] or 'C',
+                    'postalCode': re.sub(r'\D', '', prof['origin_postal_code'] or '1000')[:4] or '1000',
+                }
+            },
+            'recipient': {
+                'name': od['customer_name'][:60],
+                'phone': val['phone_clean'],
+                'cellPhone': val['phone_clean'],
+                'email': od['customer_email'],
+            },
+            'shipping': {
+                'deliveryType': 'S' if is_branch else 'D',
+                'productType': 'CP',
+                'agency': re.sub(r'[^A-Za-z0-9]', '', od.get('branch_name') or '')[:12] if is_branch else '',
+                'address': {
+                    'streetName': st_name,
+                    'streetNumber': st_num,
+                    'city': (od.get('customer_city') or '')[:40],
+                    'provinceCode': val['province_code'],
+                    'postalCode': val['cp4'],
+                },
+                'weight': 500,
+                'declaredValue': round(float(od.get('total') or 0), 2),
+                'height': 10,
+                'length': 20,
+                'width': 15,
+            }
+        }
+        try:
+            imp_req = urllib.request.Request(
+                'https://api.correoargentino.com.ar/micorreo/v1/shipping/import',
+                data=json.dumps(payload).encode('utf-8'),
+                headers={'Authorization': f'Bearer {jwt_tok}', 'Content-Type': 'application/json', 'User-Agent': 'VentaFlow-Logistics/13.0'},
+                method='POST'
+            )
+            with urllib.request.urlopen(imp_req, timeout=12) as imp_rs:
+                imp_data = json.loads(imp_rs.read().decode('utf-8') or '{}')
+            tl_new = append_timeline_event(od['timeline_json'], 'micorreo_imported', 'Envío cargado automáticamente en MiCorreo (Correo Argentino)', f"Sucursal/Destino CP {val['cp4']}")
+            conn.execute('UPDATE orders SET timeline_json = ? WHERE id = ? AND user_id = ?', (tl_new, od['id'], user_id))
+            conn.commit()
+            notify_order_realtime(od['tracking_code'])
+            imported.append({'folio': od['folio_number'], 'tracking_code': od['tracking_code'], 'response': imp_data})
+        except Exception as e:
+            errors.append({'folio': od['folio_number'], 'error': str(e)[:140]})
+
+    return {'ok': True, 'imported_count': len(imported), 'imported': imported, 'skipped': skipped, 'errors': errors}
+
+
 def classify_carrier_event_text(ev_text: str) -> str:
     up = str(ev_text or '').upper()
     if any(k in up for k in ('ENTREGADO', 'PIEZA ENTREGADA', 'ENTREGA EFECTUADA')):
@@ -1571,6 +1903,7 @@ def sync_correo_argentino_orders(target_user_id=None) -> int:
                             conn.execute("UPDATE orders SET dispatch_status = 'delivered', timeline_json = ? WHERE id = ?", (tl_new, o['id']))
                         conn.commit()
                         updated_count += 1
+                        notify_order_realtime(o['tracking_code'])
                         if o['customer_email']:
                             t_url = f"{base_url}/seguimiento.html?code={o['tracking_code']}" if base_url else f"/seguimiento.html?code={o['tracking_code']}"
                             send_stage_notification_async(o['customer_email'], prof['name'], o['folio_number'], o['tracking_code'], detected_stage, t_url, f"Guía Correo Argentino: {o['shipping_tracking']}")
@@ -2156,6 +2489,65 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == '/api/public/correo-argentino/agencies':
+            query = parse_qs(parsed.query)
+            prov_q = (query.get('province', [''])[0] or '').strip()
+            slug_q = re.sub(r'[^a-z0-9\-]', '', (query.get('slug', [''])[0] or '').strip().lower())[:64]
+            ca_u, ca_p, ca_agr = '', '', ''
+            if slug_q:
+                conn = get_db()
+                try:
+                    sp = conn.execute('SELECT ca_api_user, ca_api_pass, ca_agreement FROM store_profiles WHERE lower(slug) = ?', (slug_q,)).fetchone()
+                    if sp:
+                        ca_u = (sp['ca_api_user'] or '').strip()
+                        ca_p = decrypt_secret(sp['ca_api_pass'] or '', conn).strip()
+                        ca_agr = (sp['ca_agreement'] or '').strip()
+                finally:
+                    conn.close()
+            src, ags = fetch_micorreo_agencies(prov_q, ca_u, ca_p, ca_agr)
+            self.send_json(200, {
+                'source': src,
+                'provinces': [{'code': c, 'name': n} for c, n, _ in AR_PROVINCES],
+                'agencies': ags
+            })
+            return
+
+        if path.startswith('/api/public/track/') and path.endswith('/stream'):
+            ip = self.get_client_ip()
+            if not SHIELD.check_rate('pub_track_sse', ip, limit=40, window_sec=60):
+                self.send_json(429, {'error': 'Demasiadas conexiones en vivo.'})
+                return
+            tcode = re.sub(r'[^A-Z0-9\-]', '', path.split('/')[4].strip().upper())[:24]
+            self.send_response(200)
+            self.send_security_headers()
+            self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+            self.send_header('Cache-Control', 'no-cache')
+            self.send_header('Connection', 'keep-alive')
+            self.send_header('X-Accel-Buffering', 'no')
+            self.end_headers()
+            ev = threading.Event()
+            with _ORDER_SSE_LOCK:
+                _ORDER_SSE_WAITERS.setdefault(tcode, []).append(ev)
+            try:
+                self.wfile.write(f"retry: 3000\nevent: connected\ndata: {json.dumps({'code': tcode})}\n\n".encode('utf-8'))
+                self.wfile.flush()
+                triggered = ev.wait(timeout=20.0)
+                if triggered:
+                    self.wfile.write(f"event: update\ndata: {json.dumps({'code': tcode, 'at': utc_now().isoformat()})}\n\n".encode('utf-8'))
+                else:
+                    self.wfile.write(b": keepalive\n\n")
+                self.wfile.flush()
+            except Exception:
+                pass
+            finally:
+                with _ORDER_SSE_LOCK:
+                    lst = _ORDER_SSE_WAITERS.get(tcode)
+                    if lst and ev in lst:
+                        lst.remove(ev)
+                    if lst is not None and not lst:
+                        _ORDER_SSE_WAITERS.pop(tcode, None)
+            return
+
         if path.startswith('/api/public/track/'):
             ip = self.get_client_ip()
             if not SHIELD.check_rate('pub_track_get', ip, limit=30, window_sec=60):
@@ -2200,6 +2592,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 ).fetchone()
                 store_out = dict(profile) if profile else {}
                 store_out['mp_enabled'] = bool(decrypt_secret(profile_full['mp_access_token'], conn)) if profile_full else False
+                store_out['ca_connected'] = bool(profile_full and (profile_full['ca_api_user'] or '').strip() and decrypt_secret(profile_full['ca_api_pass'] or '', conn).strip())
+                ca_val_pub = validate_correo_argentino_7(dict(order))
+                raw_em = (order['customer_email'] or '').strip() if 'customer_email' in order.keys() else ''
+                masked_em = (raw_em[:2] + '***@' + raw_em.split('@', 1)[1]) if '@' in raw_em else ''
                 try:
                     tl = json.loads(order['timeline_json'] or '[]')
                 except Exception:
@@ -2212,6 +2608,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'tracking_code': order['tracking_code'],
                         'folio_number': order['folio_number'],
                         'customer_name': order['customer_name'],
+                        'customer_email_masked': masked_em,
+                        'has_email': bool(raw_em and '@' in raw_em),
+                        'ca_validation': {'ok': ca_val_pub['ok'], 'missing': ca_val_pub['missing'], 'score': ca_val_pub['score']},
                         'customer_address': order['customer_address'],
                         'customer_postal_code': order['customer_postal_code'] or '',
                         'customer_city': order['customer_city'] or '',
@@ -3342,6 +3741,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                     cname = (body.get('customer_name') or 'Cliente').strip()[:100]
                     cphone = (body.get('customer_phone') or '').strip()[:40]
+                    cemail = (body.get('customer_email') or '').strip().lower()[:120]
                     caddr = (body.get('customer_address') or '').strip()[:220]
                     ccp = (body.get('customer_postal_code') or '').strip()[:16]
                     ccity = (body.get('customer_city') or '').strip()[:80]
@@ -3407,14 +3807,14 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                     conn.execute(
                         '''INSERT INTO orders (
-                               id, user_id, tracking_code, folio_number, customer_name, customer_phone,
+                               id, user_id, tracking_code, folio_number, customer_name, customer_phone, customer_email,
                                customer_address, customer_postal_code, customer_city, customer_province, branch_name,
                                customer_handle, items_json, subtotal, discount_amount,
                                discount_label, shipping_cost, tax_amount, total, total_cost, net_profit,
                                payment_status, payment_method, mp_payment_link, delivery_method, dispatch_status, timeline_json, notes, source, created_at
-                           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'pos', ?)''',
+                           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, 'pos', ?)''',
                         (
-                            oid, user['id'], tracking_code, folio_str, cname, cphone,
+                            oid, user['id'], tracking_code, folio_str, cname, cphone, cemail,
                             caddr, ccp, ccity, cprov, branch_name, chandle,
                             json.dumps(enriched_items, ensure_ascii=False),
                             max(0.0, float(body.get('subtotal') or 0)),
@@ -3501,6 +3901,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 )
                 conn.commit()
                 updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
+                if updated:
+                    notify_order_realtime(updated['tracking_code'])
                 self.send_json(200, {'ok': True, 'order': dict(updated)})
             finally:
                 conn.close()
@@ -3534,6 +3936,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     )
                 conn.commit()
                 updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
+                if updated:
+                    notify_order_realtime(updated['tracking_code'])
                 if order['customer_email']:
                     prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
                     b_url = self.get_base_url(conn)
@@ -3575,11 +3979,26 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 )
                 conn.commit()
                 updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order['id'],)).fetchone()
+                if updated:
+                    notify_order_realtime(updated['tracking_code'])
                 if order['customer_email']:
                     prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
                     b_url = self.get_base_url(conn)
                     send_stage_notification_async(order['customer_email'], prof['name'] if prof else 'Tienda', order['folio_number'], order['tracking_code'], 'dispatched', f"{b_url}/seguimiento.html?code={order['tracking_code']}", f"{carrier} — Guía: {guide}")
                 self.send_json(200, {'ok': True, 'order': dict(updated)})
+            finally:
+                conn.close()
+            return
+
+        # Importación directa de envíos 7/7 a MiCorreo API de Correo Argentino
+        if path == '/api/orders/export-micorreo-api':
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                res_imp = import_orders_to_micorreo_api(conn, user['id'], body.get('order_ids'))
+                self.send_json(200 if res_imp.get('ok') else 400, res_imp)
             finally:
                 conn.close()
             return
@@ -3728,10 +4147,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         self.send_json(403, {'error': 'Por seguridad, ingresa los últimos 4 números del WhatsApp con el que hiciste el pedido.'})
                         return
 
+                cname_upd = (body.get('customer_name') or order['customer_name'] or '').strip()[:100]
+                cemail_upd = (body.get('customer_email') or (order['customer_email'] if 'customer_email' in order.keys() else '') or '').strip().lower()[:120]
                 caddr = (body.get('customer_address') or '').strip()[:220]
                 ccp = (body.get('customer_postal_code') or '').strip()[:16]
                 ccity = (body.get('customer_city') or '').strip()[:80]
-                cprov = (body.get('customer_province') or '').strip()[:80]
+                cprov_raw = (body.get('customer_province') or '').strip()[:80]
+                cprov = normalize_ar_province(cprov_raw)[0] or cprov_raw
                 branch = (body.get('branch_name') or '').strip()[:120]
                 cphone = (body.get('customer_phone') or order['customer_phone'] or '').strip()[:40]
                 del_mode = body.get('delivery_method') or order['delivery_method'] or 'delivery'
@@ -3746,17 +4168,18 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if del_mode == 'branch' and branch:
                     full_display_addr = f"Sucursal Correo: {branch}" + (f" (CP {ccp} - {cprov})" if ccp or cprov else '')
 
-                new_tl = append_timeline_event(order['timeline_json'], 'address_updated', 'Datos de envío y CP confirmados por el cliente', full_display_addr)
+                new_tl = append_timeline_event(order['timeline_json'], 'address_updated', 'Datos de envío Correo Argentino confirmados por el cliente', full_display_addr)
                 conn.execute(
                     '''UPDATE orders
-                       SET customer_address = ?, customer_postal_code = ?, customer_city = ?,
+                       SET customer_name = ?, customer_email = ?, customer_address = ?, customer_postal_code = ?, customer_city = ?,
                            customer_province = ?, branch_name = ?, customer_phone = ?,
                            delivery_method = ?, timeline_json = ?
                        WHERE id = ?''',
-                    (full_display_addr, ccp, ccity, cprov, branch, cphone, del_mode, new_tl, order['id'])
+                    (cname_upd, cemail_upd, full_display_addr, ccp, ccity, cprov, branch, cphone, del_mode, new_tl, order['id'])
                 )
-                upsert_customer_record(conn, order['user_id'], order['customer_name'], cphone, full_display_addr, order['customer_handle'], ccp, ccity, cprov, inc_order=False)
+                upsert_customer_record(conn, order['user_id'], cname_upd, cphone, full_display_addr, order['customer_handle'], ccp, ccity, cprov, inc_order=False)
                 conn.commit()
+                notify_order_realtime(tcode)
                 self.send_json(200, {'ok': True, 'customer_address': full_display_addr})
             finally:
                 conn.close()
@@ -3881,6 +4304,32 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(502, {'error': 'No se pudo conectar con Mercado Pago en este momento. Verifica el Access Token configurado en la tienda.'})
             finally:
                 conn.close()
+            return
+
+        # Consulta en vivo bajo demanda con Correo Argentino (caché 3 min por guía)
+        if path.startswith('/api/public/track/') and path.endswith('/refresh-carrier'):
+            if not SHIELD.check_rate('track_ca_ref', ip, limit=6, window_sec=60):
+                self.send_json(429, {'error': 'Aguarda unos segundos.'})
+                return
+            tcode = re.sub(r'[^A-Z0-9\-]', '', path.split('/')[4].strip().upper())[:24]
+            now_t = time.time()
+            last_t = _CA_MANUAL_SYNC_COOLDOWN.get(tcode, 0)
+            if (now_t - last_t) < 180:
+                self.send_json(200, {'ok': True, 'cached': True, 'updated': 0})
+                return
+            conn = get_db()
+            try:
+                order = conn.execute('SELECT user_id, shipping_tracking FROM orders WHERE tracking_code = ?', (tcode,)).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                uid_o = order['user_id']
+                has_tr = bool(order['shipping_tracking'])
+            finally:
+                conn.close()
+            _CA_MANUAL_SYNC_COOLDOWN[tcode] = now_t
+            upd = sync_correo_argentino_orders(uid_o) if has_tr else 0
+            self.send_json(200, {'ok': True, 'cached': False, 'updated': upd})
             return
 
         # Confirmación de recepción del paquete por el comprador
@@ -4993,6 +5442,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.execute(f"UPDATE orders SET {', '.join(set_clauses)} WHERE id = ? AND user_id = ?", values)
                 conn.commit()
                 order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (oid, user['id'])).fetchone()
+                if order:
+                    notify_order_realtime(order['tracking_code'])
                 if notify_stage and order and ('customer_email' in order.keys()) and order['customer_email']:
                     prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
                     b_url = self.get_base_url(conn)
