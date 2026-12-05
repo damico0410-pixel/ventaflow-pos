@@ -910,6 +910,19 @@ def init_db():
             subscription_json TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS stock_waitlist (
+            id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            product_id TEXT NOT NULL,
+            product_name TEXT NOT NULL,
+            customer_name TEXT DEFAULT '',
+            customer_phone TEXT NOT NULL,
+            customer_email TEXT DEFAULT '',
+            notified INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        );
     ''')
     conn.commit()
 
@@ -2607,11 +2620,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 customers = conn.execute('SELECT * FROM customers WHERE user_id = ? ORDER BY orders_count DESC, created_at DESC', (user['id'],)).fetchall()
                 orders = conn.execute('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 300', (user['id'],)).fetchall()
                 expenses = conn.execute('SELECT * FROM expenses WHERE user_id = ? ORDER BY expense_date DESC, created_at DESC LIMIT 300', (user['id'],)).fetchall()
+                waitlist_rows = conn.execute('SELECT * FROM stock_waitlist WHERE user_id = ? ORDER BY created_at DESC LIMIT 200', (user['id'],)).fetchall()
 
                 prof_dict = sanitize_profile_for_client(profile, conn, is_staff=is_staff)
                 prods_list = [dict(p) for p in products]
                 orders_list = [dict(o) for o in orders]
                 expenses_list = [dict(e) for e in expenses]
+                waitlist_list = [dict(w) for w in waitlist_rows]
 
                 if is_staff:
                     for p in prods_list:
@@ -2627,7 +2642,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'products': prods_list,
                     'customers': [dict(c) for c in customers],
                     'orders': orders_list,
-                    'expenses': expenses_list
+                    'expenses': expenses_list,
+                    'waitlist': waitlist_list
                 })
             finally:
                 conn.close()
@@ -4784,6 +4800,55 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path.startswith('/api/public/store/') and path.endswith('/waitlist'):
+            if not SHIELD.check_rate('pub_waitlist', ip, limit=10, window_sec=300):
+                self.send_json(429, {'error': 'Demasiados intentos. Aguarda unos minutos.'})
+                return
+            slug = re.sub(r'[^a-z0-9\-]', '', path.split('/')[4].strip().lower())[:64]
+            pid = str(body.get('product_id') or '').strip()[:80]
+            cname = str(body.get('customer_name') or '').strip()[:80]
+            cphone = str(body.get('customer_phone') or '').strip()[:40]
+            cemail = str(body.get('customer_email') or '').strip()[:120]
+            clean_digits = re.sub(r'\D', '', cphone)
+            if not pid or len(clean_digits) < 6:
+                self.send_json(400, {'error': 'Ingresa un número de WhatsApp válido para avisarte.'})
+                return
+            conn = get_db()
+            try:
+                profile = conn.execute('SELECT user_id, name FROM store_profiles WHERE lower(slug) = ?', (slug,)).fetchone()
+                if not profile:
+                    self.send_json(404, {'error': 'Tienda no encontrada'})
+                    return
+                prod = conn.execute('SELECT id, name FROM products WHERE id = ? AND user_id = ?', (pid, profile['user_id'])).fetchone()
+                if not prod:
+                    self.send_json(404, {'error': 'Producto no encontrado'})
+                    return
+                existing = conn.execute(
+                    'SELECT id FROM stock_waitlist WHERE user_id = ? AND product_id = ? AND customer_phone = ?',
+                    (profile['user_id'], pid, clean_digits)
+                ).fetchone()
+                if existing:
+                    self.send_json(200, {'ok': True, 'already_registered': True, 'message': 'Ya estás anotado/a. Te avisaremos apenas ingrese stock.'})
+                    return
+                wid = 'wl_' + secrets.token_hex(6)
+                conn.execute(
+                    '''INSERT INTO stock_waitlist (id, user_id, product_id, product_name, customer_name, customer_phone, customer_email, notified, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)''',
+                    (wid, profile['user_id'], pid, prod['name'], cname, clean_digits, cemail, utc_now().isoformat())
+                )
+                conn.commit()
+                send_web_push_async(
+                    user_id=profile['user_id'],
+                    title='🔔 Lista de espera en agotado',
+                    body=f"{cname or 'Un cliente'} pidió aviso cuando vuelva: {prod['name']}",
+                    url='/',
+                    tag=f'vf-wl-{pid}'
+                )
+                self.send_json(201, {'ok': True, 'id': wid, 'message': '¡Anotado! Te avisaremos por WhatsApp apenas vuelva a entrar.'})
+            finally:
+                conn.close()
+            return
+
         if path.startswith('/api/public/store/') and path.endswith('/validate-coupon'):
             if not SHIELD.check_rate('pub_coupon', ip, limit=15, window_sec=60):
                 self.send_json(429, {'error': 'Demasiados intentos. Aguarda unos segundos.'})
@@ -5936,6 +6001,20 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if not user:
                     return
                 conn.execute('DELETE FROM expenses WHERE id = ? AND user_id = ?', (eid, user['id']))
+                conn.commit()
+                self.send_json(200, {'ok': True})
+            finally:
+                conn.close()
+            return
+
+        if path.startswith('/api/waitlist/'):
+            wid = path.split('/')[-1]
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                conn.execute('DELETE FROM stock_waitlist WHERE id = ? AND user_id = ?', (wid, user['id']))
                 conn.commit()
                 self.send_json(200, {'ok': True})
             finally:

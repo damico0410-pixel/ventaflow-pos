@@ -292,6 +292,18 @@
           <button type="button" id="pdm-add-btn" onclick="confirmAddFromDetailModal()" class="w-full py-3.5 bg-slate-950 hover:bg-slate-800 text-white font-bold rounded-xl shadow-sm text-sm active:scale-[0.99] transition-all">
             Agregar al Carrito
           </button>
+          <div id="pdm-waitlist-box" class="hidden p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+            <p class="text-xs font-extrabold text-amber-950">🔔 Avisarme cuando vuelva a entrar</p>
+            <p class="text-[11px] text-amber-800">Déjanos tu WhatsApp y te escribimos apenas repongamos stock de este producto.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input type="text" id="pdm-wl-name" placeholder="Tu nombre (opcional)" class="px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs">
+              <input type="tel" id="pdm-wl-phone" placeholder="Tu WhatsApp (ej: 1155667788)" class="px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs font-bold">
+            </div>
+            <button type="button" id="pdm-wl-btn" onclick="submitStockWaitlist()" class="w-full py-2.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-xl text-xs shadow-sm">
+              🔔 Anotarme en la Lista de Espera
+            </button>
+            <p id="pdm-wl-msg" class="hidden text-[11px] font-bold text-emerald-700 text-center"></p>
+          </div>
         </div>
       </div>
     </div>
@@ -1151,7 +1163,7 @@
                 })() : ''}
 
                 ${out ? `
-                  <button type="button" disabled class="w-full py-2.5 rounded-xl bg-slate-200 text-slate-600 font-semibold text-xs cursor-not-allowed">Sin Stock</button>
+                  <button type="button" onclick="openProductDetailModal('${safeId}')" class="w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-bold text-xs transition-all">🔔 Avisarme cuando vuelva</button>
                 ` : hasVariants ? `
                   <button type="button" onclick="openProductDetailModal('${safeId}')" class="w-full py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-xs sm:text-sm transition-all">
                     Elegir Opción (${availVars.length}) →
@@ -1257,11 +1269,48 @@
       addBtn.disabled = out;
       addBtn.innerText = out ? 'Agotado' : `🛒 Agregar al Carrito • ${fmt(price)}`;
       addBtn.className = out
-        ? 'w-full py-3.5 bg-slate-200 text-slate-400 font-extrabold rounded-2xl text-sm cursor-not-allowed'
+        ? 'hidden'
         : 'w-full py-3.5 st-grad text-white font-extrabold rounded-2xl shadow-lg text-sm active:scale-[0.99] transition-all';
+      const wlBox = document.getElementById('pdm-waitlist-box');
+      if (wlBox) {
+        wlBox.classList.toggle('hidden', !out);
+        const wlMsg = document.getElementById('pdm-wl-msg');
+        if (wlMsg) { wlMsg.innerText = ''; wlMsg.classList.add('hidden'); }
+      }
 
       document.getElementById('product-detail-modal').classList.remove('hidden');
       lucide.createIcons();
+    }
+
+    async function submitStockWaitlist() {
+      if (!detailProduct) return;
+      const phone = (document.getElementById('pdm-wl-phone')?.value || '').trim();
+      const name = (document.getElementById('pdm-wl-name')?.value || '').trim();
+      const msgEl = document.getElementById('pdm-wl-msg');
+      const btn = document.getElementById('pdm-wl-btn');
+      if (phone.replace(/\D/g, '').length < 6) {
+        alert('Ingresa tu número de WhatsApp para poder avisarte.');
+        return;
+      }
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(`/api/public/store/${encodeURIComponent(storeSlug)}/waitlist`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ product_id: detailProduct.id, customer_name: name, customer_phone: phone })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'No se pudo registrar tu aviso.');
+        if (msgEl) {
+          msgEl.innerText = `✅ ${data.message || '¡Listo! Te avisaremos apenas vuelva a entrar.'}`;
+          msgEl.classList.remove('hidden');
+        }
+        if (document.getElementById('pdm-wl-phone')) document.getElementById('pdm-wl-phone').value = '';
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     function renderDetailVariantPills() {

@@ -836,6 +836,32 @@
           </div>
         </div>
 
+        <!-- Métricas de Velocidad y Despacho -->
+        <div class="bg-white rounded-3xl p-4 shadow-sm border border-sky-100 space-y-2.5">
+          <div class="flex items-center justify-between border-b border-sky-50 pb-2">
+            <span class="font-bold text-slate-800 uppercase tracking-wide text-[11px]">⚡ Rendimiento de Despacho y Logística</span>
+            <span id="audit-ops-waitlist-total" class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">🔔 0 en lista de espera</span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+            <div class="p-2.5 bg-sky-50/70 rounded-2xl border border-sky-100">
+              <span class="text-[9px] font-bold text-slate-500 uppercase block">Empacados Hoy</span>
+              <span id="audit-ops-packed-today" class="text-sm font-black text-sky-800">0</span>
+            </div>
+            <div class="p-2.5 bg-emerald-50/70 rounded-2xl border border-emerald-100">
+              <span class="text-[9px] font-bold text-slate-500 uppercase block">Despachados Hoy</span>
+              <span id="audit-ops-dispatched-today" class="text-sm font-black text-emerald-800">0</span>
+            </div>
+            <div class="p-2.5 bg-violet-50/70 rounded-2xl border border-violet-100">
+              <span class="text-[9px] font-bold text-slate-500 uppercase block">Correo 7/7 OK</span>
+              <span id="audit-ops-ca-rate" class="text-sm font-black text-violet-800">100%</span>
+            </div>
+            <div class="p-2.5 bg-amber-50/70 rounded-2xl border border-amber-100">
+              <span class="text-[9px] font-bold text-slate-500 uppercase block">Prom. Despacho</span>
+              <span id="audit-ops-avg-hours" class="text-sm font-black text-amber-900">—</span>
+            </div>
+          </div>
+        </div>
+
         <!-- Balance Histórico Acumulado -->
         <div class="bg-white rounded-3xl p-4 shadow-sm border border-purple-100 space-y-2.5">
           <div class="flex items-center justify-between">
@@ -2237,6 +2263,20 @@
     </div>
   </div>
 
+  <!-- MODAL: LISTA DE ESPERA DE PRODUCTO AGOTADO -->
+  <div id="modal-waitlist" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden no-print" onclick="if(event.target===this) closeWaitlistModal()">
+    <div class="bg-white w-full max-w-md rounded-[28px] p-5 shadow-2xl space-y-3 text-xs border border-amber-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+        <div class="min-w-0">
+          <h3 class="font-extrabold text-sm text-slate-900 truncate">🔔 Lista de Espera por Reposición</h3>
+          <p id="wl-modal-subtitle" class="text-[11px] text-amber-800 font-bold truncate"></p>
+        </div>
+        <button type="button" onclick="closeWaitlistModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="wl-modal-list" class="space-y-2 max-h-72 overflow-y-auto"></div>
+    </div>
+  </div>
+
   <!-- MODAL: PISTOLA DE DESPACHO RÁPIDO (PEDIDO + GUÍA = EN CAMINO SOLO) -->
   <div id="modal-scan-dispatch" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden no-print" onclick="if(event.target===this) closeScanDispatchModal()">
     <div class="bg-white w-full max-w-md rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-sky-200">
@@ -2487,6 +2527,7 @@
       customers: [],
       orders: [],
       expenses: [],
+      waitlist: [],
       currentCart: [],
       activeDiscount: null,
       initialPaymentStatus: 'pending',
@@ -3007,6 +3048,7 @@
       state.customers = boot.customers || [];
       state.orders = boot.orders || [];
       state.expenses = boot.expenses || [];
+      state.waitlist = boot.waitlist || [];
       const isStaff = (boot.scope === 'staff' || currentUser.scope === 'staff') && currentUser.role !== 'admin';
       currentUser.scope = isStaff ? 'staff' : 'owner';
 
@@ -5583,6 +5625,8 @@
           : (st <= min ? `<span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">⚠️ Quedan ${st}</span>`
             : `<span class="text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">🟢 ${st}</span>`);
         const safeId = esc(p.id);
+        const wlCount = (state.waitlist || []).filter(w => w.product_id === p.id).length;
+        const wlPill = wlCount > 0 ? `<button type="button" onclick="openWaitlistModal('${safeId}')" class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300">🔔 ${wlCount} esperando</button>` : '';
         const thumb = p.image_url
           ? `<img src="${esc(p.image_url)}" class="w-11 h-11 rounded-2xl object-cover border border-purple-100 shrink-0 bg-slate-50">`
           : `<div class="w-11 h-11 rounded-2xl bg-purple-50 border border-purple-100 flex items-center justify-center text-lg shrink-0">🛍️</div>`;
@@ -5593,7 +5637,7 @@
               <div class="flex items-center gap-2.5 min-w-0">
                 ${thumb}
                 <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 flex-wrap"><p class="font-bold text-slate-800 truncate">${esc(p.name)}</p>${badge}</div>
+                  <div class="flex items-center gap-1.5 flex-wrap"><p class="font-bold text-slate-800 truncate">${esc(p.name)}</p>${badge}${wlPill}</div>
                   <p class="text-[10px] text-slate-400 truncate">${esc(p.category || 'General')} ${p.barcode ? '• ' + esc(p.barcode) : ''}</p>
                   ${vars.length ? `<p class="text-[10px] text-purple-700 font-semibold truncate">Variantes: ${vars.map(v => `${esc(v.name)} (${Number(v.stock)})`).join(', ')}</p>` : ''}
                   ${Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < price ? `<p class="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-1.5 py-0.5 mt-0.5 inline-block">📦 Mayorista${Number(p.wholesale_min_qty) > 0 ? ' ' + Number(p.wholesale_min_qty) + '+ u.' : ''}: ${esc(formatCurrency(p.wholesale_price))}${!isStaff ? ' (gan. +' + esc(formatCurrency(Number(p.wholesale_price) - cost)) + ')' : ''}</p>` : ''}
@@ -5620,6 +5664,52 @@
         `;
       }).join('');
       lucide.createIcons();
+    }
+
+    let currentWaitlistPid = '';
+    function openWaitlistModal(pid) {
+      currentWaitlistPid = pid;
+      const prod = state.products.find(x => x.id === pid);
+      const list = (state.waitlist || []).filter(w => w.product_id === pid);
+      const sub = document.getElementById('wl-modal-subtitle');
+      if (sub) sub.innerText = `${prod ? prod.name : 'Producto'} (${list.length} interesados)`;
+      const box = document.getElementById('wl-modal-list');
+      const storeUrl = state.profile.slug ? `${location.origin}/tienda/${encodeURIComponent(state.profile.slug)}` : location.origin;
+      box.innerHTML = list.length ? list.map(w => {
+        const cleanPh = String(w.customer_phone || '').replace(/\D/g, '');
+        const msg = encodeURIComponent(`¡Hola ${w.customer_name || ''}! Te avisamos desde ${state.profile.name || 'la tienda'} que ya volvió a entrar "${prod ? prod.name : w.product_name}" 🎉 Pedilo acá antes que se agote: ${storeUrl}`);
+        return `
+          <div class="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="font-bold text-slate-900 truncate">${esc(w.customer_name || 'Cliente interesado')}</p>
+              <p class="text-[10px] font-mono text-slate-600">${esc(cleanPh)}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <a href="https://wa.me/${cleanPh}?text=${msg}" target="_blank" rel="noopener" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl text-[10px]">📲 Avisar WA</a>
+              <button type="button" onclick="removeWaitlistEntry('${esc(w.id)}')" class="px-2 py-1.5 bg-white hover:bg-rose-50 border border-slate-200 text-slate-600 font-bold rounded-xl text-[10px]" title="Marcar avisado y quitar">✓</button>
+            </div>
+          </div>
+        `;
+      }).join('') : '<p class="text-center text-slate-400 py-4">No quedan clientes pendientes en esta lista.</p>';
+      document.getElementById('modal-waitlist').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeWaitlistModal() {
+      document.getElementById('modal-waitlist').classList.add('hidden');
+    }
+
+    async function removeWaitlistEntry(wid) {
+      try {
+        await api(`/api/waitlist/${encodeURIComponent(wid)}`, { method: 'DELETE' });
+        state.waitlist = (state.waitlist || []).filter(w => w.id !== wid);
+        renderCatalogList();
+        renderAuditModule();
+        if (currentWaitlistPid) openWaitlistModal(currentWaitlistPid);
+        showQuickToast('Cliente marcado como avisado', '✅');
+      } catch (err) {
+        alert(err.message);
+      }
     }
 
     async function adjustProductStock(id, delta) {
@@ -6153,6 +6243,11 @@
 
     // ================= AUDITORÍA, GASTOS, EXCEL & REPOSICIÓN =================
 
+    function safeParseTimeline(raw) {
+      if (Array.isArray(raw)) return raw;
+      try { const a = JSON.parse(raw || '[]'); return Array.isArray(a) ? a : []; } catch { return []; }
+    }
+
     function renderAuditModule() {
       const activeOrders = state.orders.filter(o => o.dispatch_status !== 'cancelled');
       const todayIso = new Date().toISOString().slice(0, 10);
@@ -6186,6 +6281,44 @@
       if (document.getElementById('audit-pay-mp')) document.getElementById('audit-pay-mp').innerText = formatCurrency(sumMp);
       if (document.getElementById('audit-pay-transfer')) document.getElementById('audit-pay-transfer').innerText = formatCurrency(sumTr);
       if (document.getElementById('audit-pay-cash')) document.getElementById('audit-pay-cash').innerText = formatCurrency(sumCa);
+
+      // Métricas de Velocidad de Despacho y Logística
+      const packedToday = activeOrders.filter(o => {
+        const tl = safeParseTimeline(o.timeline_json);
+        return tl.some(ev => ev.status === 'packed' && new Date(ev.at).toDateString() === todayStr);
+      }).length;
+      const dispatchedToday = activeOrders.filter(o => {
+        const tl = safeParseTimeline(o.timeline_json);
+        return tl.some(ev => ev.status === 'dispatched' && new Date(ev.at).toDateString() === todayStr);
+      }).length;
+      const shippingOrders = activeOrders.filter(o => o.delivery_method !== 'pickup');
+      const caOkCount = shippingOrders.filter(o => {
+        const hasName = Boolean((o.customer_name || '').trim());
+        const hasAddr = Boolean((o.customer_address || o.branch_name || '').trim());
+        const hasProv = Boolean((o.customer_province || '').trim());
+        const hasCity = Boolean((o.customer_city || '').trim());
+        const hasCp = Boolean((o.customer_postal_code || '').trim());
+        const hasMail = Boolean((o.customer_email || '').trim());
+        const hasPhone = Boolean((o.customer_phone || '').trim());
+        return hasName && hasAddr && hasProv && hasCity && hasCp && hasMail && hasPhone;
+      }).length;
+      const caRate = shippingOrders.length > 0 ? Math.round((caOkCount / shippingOrders.length) * 100) : 100;
+      const dispatchHours = [];
+      activeOrders.forEach(o => {
+        const tl = safeParseTimeline(o.timeline_json);
+        const dEv = tl.find(ev => ev.status === 'dispatched');
+        if (dEv && dEv.at && o.created_at) {
+          const diffH = (new Date(dEv.at).getTime() - new Date(o.created_at).getTime()) / 3600000;
+          if (Number.isFinite(diffH) && diffH >= 0 && diffH <= 720) dispatchHours.push(diffH);
+        }
+      });
+      const avgDispatchH = dispatchHours.length ? (dispatchHours.reduce((a, b) => a + b, 0) / dispatchHours.length) : null;
+      const avgLabel = avgDispatchH === null ? '—' : (avgDispatchH < 1 ? `${Math.max(1, Math.round(avgDispatchH * 60))} min` : `${avgDispatchH.toFixed(1)} h`);
+      if (document.getElementById('audit-ops-packed-today')) document.getElementById('audit-ops-packed-today').innerText = String(packedToday);
+      if (document.getElementById('audit-ops-dispatched-today')) document.getElementById('audit-ops-dispatched-today').innerText = String(dispatchedToday);
+      if (document.getElementById('audit-ops-ca-rate')) document.getElementById('audit-ops-ca-rate').innerText = `${caRate}%`;
+      if (document.getElementById('audit-ops-avg-hours')) document.getElementById('audit-ops-avg-hours').innerText = avgLabel;
+      if (document.getElementById('audit-ops-waitlist-total')) document.getElementById('audit-ops-waitlist-total').innerText = `🔔 ${(state.waitlist || []).length} en lista de espera`;
 
       // Top 5 Productos Más Rentables
       const topBox = document.getElementById('audit-top-products');
