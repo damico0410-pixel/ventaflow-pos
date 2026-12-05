@@ -1532,43 +1532,147 @@ AR_PROVINCES = [
 ]
 
 CA_CURATED_AGENCIES = [
+    # CABA (C)
     {"code": "C0001", "name": "Sucursal Correo Argentino Centro (CABA)", "address": "Av. Corrientes 526", "city": "Microcentro", "cp": "1043", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0002", "name": "Sucursal Correo Argentino Tribunales", "address": "Talcahuano 490", "city": "San Nicolás", "cp": "1013", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0005", "name": "Sucursal Correo Argentino Congreso", "address": "Av. Callao 350", "city": "Balvanera", "cp": "1022", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0008", "name": "Sucursal Correo Argentino Once", "address": "Av. Pueyrredón 375", "city": "Balvanera", "cp": "1032", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0011", "name": "Sucursal Correo Argentino Recoleta", "address": "Av. Santa Fe 1844", "city": "Recoleta", "cp": "1123", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
     {"code": "C0014", "name": "Sucursal Correo Argentino Palermo", "address": "Av. Santa Fe 3120", "city": "Palermo", "cp": "1425", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0019", "name": "Sucursal Correo Argentino Almagro", "address": "Av. Rivadavia 4250", "city": "Almagro", "cp": "1205", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
     {"code": "C0025", "name": "Sucursal Correo Argentino Belgrano", "address": "Av. Cabildo 1880", "city": "Belgrano", "cp": "1428", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0028", "name": "Sucursal Correo Argentino Villa Urquiza", "address": "Av. Triunvirato 4340", "city": "Villa Urquiza", "cp": "1431", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
     {"code": "C0030", "name": "Sucursal Correo Argentino Flores", "address": "Av. Rivadavia 6640", "city": "Flores", "cp": "1406", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0035", "name": "Sucursal Correo Argentino Villa Devoto", "address": "Av. San Martín 6850", "city": "Villa Devoto", "cp": "1419", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    {"code": "C0040", "name": "Sucursal Correo Argentino Liniers", "address": "Av. Rivadavia 11420", "city": "Liniers", "cp": "1408", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
     {"code": "C0042", "name": "Sucursal Correo Argentino Caballito", "address": "Av. Rivadavia 5120", "city": "Caballito", "cp": "1424", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
-    {"code": "B1900", "name": "Sucursal Correo Argentino La Plata Centro", "address": "Calle 4 y Av. 51", "city": "La Plata", "cp": "1900", "province_code": "B", "province": "Buenos Aires"},
-    {"code": "B7600", "name": "Sucursal Correo Argentino Mar del Plata", "address": "Av. Pedro Luro 2460", "city": "Mar del Plata", "cp": "7600", "province_code": "B", "province": "Buenos Aires"},
-    {"code": "B1708", "name": "Sucursal Correo Argentino Morón", "address": "Alte. Brown 946", "city": "Morón", "cp": "1708", "province_code": "B", "province": "Buenos Aires"},
-    {"code": "B1832", "name": "Sucursal Correo Argentino Lomas de Zamora", "address": "Laprida 255", "city": "Lomas de Zamora", "cp": "1832", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "C0048", "name": "Sucursal Correo Argentino Barracas", "address": "Av. Montes de Oca 740", "city": "Barracas", "cp": "1270", "province_code": "C", "province": "Ciudad Autónoma de Buenos Aires"},
+    # Buenos Aires — GBA & Interior (B)
+    {"code": "B1602", "name": "Sucursal Correo Argentino Vicente López", "address": "Av. Maipú 1550", "city": "Vicente López", "cp": "1602", "province_code": "B", "province": "Buenos Aires"},
     {"code": "B1642", "name": "Sucursal Correo Argentino San Isidro", "address": "Belgrano 240", "city": "San Isidro", "cp": "1642", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1648", "name": "Sucursal Correo Argentino Tigre", "address": "Av. Cazón 1350", "city": "Tigre", "cp": "1648", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1629", "name": "Sucursal Correo Argentino Pilar", "address": "Rivadavia 660", "city": "Pilar", "cp": "1629", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1625", "name": "Sucursal Correo Argentino Escobar", "address": "Tapia de Cruz 520", "city": "Belén de Escobar", "cp": "1625", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1650", "name": "Sucursal Correo Argentino San Martín", "address": "Belgrano 3540", "city": "San Martín", "cp": "1650", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1663", "name": "Sucursal Correo Argentino San Miguel", "address": "Av. Pte. Perón 1350", "city": "San Miguel", "cp": "1663", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1678", "name": "Sucursal Correo Argentino Caseros", "address": "Av. San Martín 2240", "city": "Caseros", "cp": "1678", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1704", "name": "Sucursal Correo Argentino Ramos Mejía", "address": "Av. de Mayo 260", "city": "Ramos Mejía", "cp": "1704", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1708", "name": "Sucursal Correo Argentino Morón", "address": "Alte. Brown 946", "city": "Morón", "cp": "1708", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1754", "name": "Sucursal Correo Argentino San Justo", "address": "Arieta 3050", "city": "San Justo", "cp": "1754", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1722", "name": "Sucursal Correo Argentino Merlo", "address": "Av. Libertador 490", "city": "Merlo", "cp": "1722", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1744", "name": "Sucursal Correo Argentino Moreno", "address": "Av. Bartolomé Mitre 2850", "city": "Moreno", "cp": "1744", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1870", "name": "Sucursal Correo Argentino Avellaneda", "address": "Av. Mitre 630", "city": "Avellaneda", "cp": "1870", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1824", "name": "Sucursal Correo Argentino Lanús", "address": "Av. Hipólito Yrigoyen 4350", "city": "Lanús", "cp": "1824", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1832", "name": "Sucursal Correo Argentino Lomas de Zamora", "address": "Laprida 255", "city": "Lomas de Zamora", "cp": "1832", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1846", "name": "Sucursal Correo Argentino Adrogué", "address": "Esteban Adrogué 1180", "city": "Adrogué", "cp": "1846", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1842", "name": "Sucursal Correo Argentino Monte Grande", "address": "Vicente López 340", "city": "Monte Grande", "cp": "1842", "province_code": "B", "province": "Buenos Aires"},
     {"code": "B1878", "name": "Sucursal Correo Argentino Quilmes", "address": "Rivadavia 285", "city": "Quilmes", "cp": "1878", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1884", "name": "Sucursal Correo Argentino Berazategui", "address": "Calle 14 Nº 4650", "city": "Berazategui", "cp": "1884", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1888", "name": "Sucursal Correo Argentino Florencio Varela", "address": "Monteagudo 3120", "city": "Florencio Varela", "cp": "1888", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1900", "name": "Sucursal Correo Argentino La Plata Centro", "address": "Calle 4 y Av. 51", "city": "La Plata", "cp": "1900", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B2800", "name": "Sucursal Correo Argentino Zárate", "address": "Justa Lima 340", "city": "Zárate", "cp": "2800", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B2804", "name": "Sucursal Correo Argentino Campana", "address": "Av. Rocca 175", "city": "Campana", "cp": "2804", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B2900", "name": "Sucursal Correo Argentino San Nicolás", "address": "Mitre 240", "city": "San Nicolás de los Arroyos", "cp": "2900", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B2700", "name": "Sucursal Correo Argentino Pergamino", "address": "San Nicolás 540", "city": "Pergamino", "cp": "2700", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B6000", "name": "Sucursal Correo Argentino Junín", "address": "Roque Sáenz Peña 160", "city": "Junín", "cp": "6000", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B6700", "name": "Sucursal Correo Argentino Luján", "address": "San Martín 250", "city": "Luján", "cp": "6700", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B7000", "name": "Sucursal Correo Argentino Tandil", "address": "Pinto 650", "city": "Tandil", "cp": "7000", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B7400", "name": "Sucursal Correo Argentino Olavarría", "address": "Vicente López 2850", "city": "Olavarría", "cp": "7400", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B7600", "name": "Sucursal Correo Argentino Mar del Plata", "address": "Av. Pedro Luro 2460", "city": "Mar del Plata", "cp": "7600", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B7630", "name": "Sucursal Correo Argentino Necochea", "address": "Calle 62 Nº 3040", "city": "Necochea", "cp": "7630", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B7500", "name": "Sucursal Correo Argentino Tres Arroyos", "address": "Av. Moreno 190", "city": "Tres Arroyos", "cp": "7500", "province_code": "B", "province": "Buenos Aires"},
     {"code": "B8000", "name": "Sucursal Correo Argentino Bahía Blanca", "address": "Moreno 34", "city": "Bahía Blanca", "cp": "8000", "province_code": "B", "province": "Buenos Aires"},
+    # Córdoba (X)
     {"code": "X5000", "name": "Sucursal Correo Argentino Córdoba Central", "address": "Av. Colón 210", "city": "Córdoba", "cp": "5000", "province_code": "X", "province": "Córdoba"},
     {"code": "X5001", "name": "Sucursal Correo Argentino Nueva Córdoba", "address": "Av. Hipólito Yrigoyen 140", "city": "Córdoba", "cp": "5000", "province_code": "X", "province": "Córdoba"},
+    {"code": "X5009", "name": "Sucursal Correo Argentino Cerro de las Rosas", "address": "Av. Rafael Núñez 4150", "city": "Córdoba", "cp": "5009", "province_code": "X", "province": "Córdoba"},
+    {"code": "X5152", "name": "Sucursal Correo Argentino Villa Carlos Paz", "address": "Av. General Paz 185", "city": "Villa Carlos Paz", "cp": "5152", "province_code": "X", "province": "Córdoba"},
     {"code": "X5800", "name": "Sucursal Correo Argentino Río Cuarto", "address": "General Paz 636", "city": "Río Cuarto", "cp": "5800", "province_code": "X", "province": "Córdoba"},
+    {"code": "X5900", "name": "Sucursal Correo Argentino Villa María", "address": "José Ingenieros 260", "city": "Villa María", "cp": "5900", "province_code": "X", "province": "Córdoba"},
+    {"code": "X2400", "name": "Sucursal Correo Argentino San Francisco", "address": "Bv. 25 de Mayo 1750", "city": "San Francisco", "cp": "2400", "province_code": "X", "province": "Córdoba"},
+    {"code": "X5186", "name": "Sucursal Correo Argentino Alta Gracia", "address": "Belgrano 190", "city": "Alta Gracia", "cp": "5186", "province_code": "X", "province": "Córdoba"},
+    # Santa Fe (S)
     {"code": "S2000", "name": "Sucursal Correo Argentino Rosario Central", "address": "Córdoba 721", "city": "Rosario", "cp": "2000", "province_code": "S", "province": "Santa Fe"},
+    {"code": "S2001", "name": "Sucursal Correo Argentino Rosario Sur", "address": "Av. San Martín 3240", "city": "Rosario", "cp": "2000", "province_code": "S", "province": "Santa Fe"},
     {"code": "S3000", "name": "Sucursal Correo Argentino Santa Fe Capital", "address": "Av. 27 de Febrero 2331", "city": "Santa Fe", "cp": "3000", "province_code": "S", "province": "Santa Fe"},
+    {"code": "S2300", "name": "Sucursal Correo Argentino Rafaela", "address": "Bv. Santa Fe 420", "city": "Rafaela", "cp": "2300", "province_code": "S", "province": "Santa Fe"},
+    {"code": "S2600", "name": "Sucursal Correo Argentino Venado Tuerto", "address": "Belgrano 520", "city": "Venado Tuerto", "cp": "2600", "province_code": "S", "province": "Santa Fe"},
+    {"code": "S3560", "name": "Sucursal Correo Argentino Reconquista", "address": "Patricio Diez 780", "city": "Reconquista", "cp": "3560", "province_code": "S", "province": "Santa Fe"},
+    {"code": "S2200", "name": "Sucursal Correo Argentino San Lorenzo", "address": "Av. San Martín 1420", "city": "San Lorenzo", "cp": "2200", "province_code": "S", "province": "Santa Fe"},
+    # Mendoza (M)
     {"code": "M5500", "name": "Sucursal Correo Argentino Mendoza Central", "address": "Av. San Martín 1098", "city": "Mendoza", "cp": "5500", "province_code": "M", "province": "Mendoza"},
+    {"code": "M5501", "name": "Sucursal Correo Argentino Godoy Cruz", "address": "Perito Moreno 160", "city": "Godoy Cruz", "cp": "5501", "province_code": "M", "province": "Mendoza"},
+    {"code": "M5519", "name": "Sucursal Correo Argentino Guaymallén", "address": "Libertad 720", "city": "Guaymallén", "cp": "5519", "province_code": "M", "province": "Mendoza"},
+    {"code": "M5507", "name": "Sucursal Correo Argentino Luján de Cuyo", "address": "San Martín 250", "city": "Luján de Cuyo", "cp": "5507", "province_code": "M", "province": "Mendoza"},
+    {"code": "M5600", "name": "Sucursal Correo Argentino San Rafael", "address": "Av. Hipólito Yrigoyen 165", "city": "San Rafael", "cp": "5600", "province_code": "M", "province": "Mendoza"},
+    {"code": "M5570", "name": "Sucursal Correo Argentino San Martín (Mza)", "address": "25 de Mayo 180", "city": "San Martín", "cp": "5570", "province_code": "M", "province": "Mendoza"},
+    # Tucumán (T)
     {"code": "T4000", "name": "Sucursal Correo Argentino San Miguel de Tucumán", "address": "25 de Mayo 252", "city": "San Miguel de Tucumán", "cp": "4000", "province_code": "T", "province": "Tucumán"},
+    {"code": "T4107", "name": "Sucursal Correo Argentino Yerba Buena", "address": "Av. Aconquija 1650", "city": "Yerba Buena", "cp": "4107", "province_code": "T", "province": "Tucumán"},
+    {"code": "T4103", "name": "Sucursal Correo Argentino Tafí Viejo", "address": "Av. Alem 320", "city": "Tafí Viejo", "cp": "4103", "province_code": "T", "province": "Tucumán"},
+    {"code": "T4146", "name": "Sucursal Correo Argentino Concepción", "address": "San Martín 1450", "city": "Concepción", "cp": "4146", "province_code": "T", "province": "Tucumán"},
+    # Salta (A)
     {"code": "A4400", "name": "Sucursal Correo Argentino Salta Capital", "address": "Deán Funes 140", "city": "Salta", "cp": "4400", "province_code": "A", "province": "Salta"},
-    {"code": "Q8300", "name": "Sucursal Correo Argentino Neuquén Capital", "address": "Rivadavia 155", "city": "Neuquén", "cp": "8300", "province_code": "Q", "province": "Neuquén"},
-    {"code": "R8400", "name": "Sucursal Correo Argentino Bariloche", "address": "Moreno 175", "city": "San Carlos de Bariloche", "cp": "8400", "province_code": "R", "province": "Río Negro"},
-    {"code": "U9000", "name": "Sucursal Correo Argentino Comodoro Rivadavia", "address": "San Martín 301", "city": "Comodoro Rivadavia", "cp": "9000", "province_code": "U", "province": "Chubut"},
+    {"code": "A4530", "name": "Sucursal Correo Argentino San Ramón de la Nueva Orán", "address": "Pellegrini 290", "city": "Orán", "cp": "4530", "province_code": "A", "province": "Salta"},
+    {"code": "A4560", "name": "Sucursal Correo Argentino Tartagal", "address": "Alberdi 150", "city": "Tartagal", "cp": "4560", "province_code": "A", "province": "Salta"},
+    {"code": "A4440", "name": "Sucursal Correo Argentino Metán", "address": "25 de Mayo 120", "city": "San José de Metán", "cp": "4440", "province_code": "A", "province": "Salta"},
+    # Entre Ríos (E)
     {"code": "E3100", "name": "Sucursal Correo Argentino Paraná", "address": "25 de Mayo 101", "city": "Paraná", "cp": "3100", "province_code": "E", "province": "Entre Ríos"},
-    {"code": "W3400", "name": "Sucursal Correo Argentino Corrientes", "address": "San Juan 699", "city": "Corrientes", "cp": "3400", "province_code": "W", "province": "Corrientes"},
+    {"code": "E3200", "name": "Sucursal Correo Argentino Concordia", "address": "La Rioja 620", "city": "Concordia", "cp": "3200", "province_code": "E", "province": "Entre Ríos"},
+    {"code": "E2820", "name": "Sucursal Correo Argentino Gualeguaychú", "address": "Urquiza 850", "city": "Gualeguaychú", "cp": "2820", "province_code": "E", "province": "Entre Ríos"},
+    {"code": "E3260", "name": "Sucursal Correo Argentino Concepción del Uruguay", "address": "9 de Julio 740", "city": "Concepción del Uruguay", "cp": "3260", "province_code": "E", "province": "Entre Ríos"},
+    # Corrientes (W)
+    {"code": "W3400", "name": "Sucursal Correo Argentino Corrientes Capital", "address": "San Juan 699", "city": "Corrientes", "cp": "3400", "province_code": "W", "province": "Corrientes"},
+    {"code": "W3450", "name": "Sucursal Correo Argentino Goya", "address": "Colón 920", "city": "Goya", "cp": "3450", "province_code": "W", "province": "Corrientes"},
+    {"code": "W3230", "name": "Sucursal Correo Argentino Paso de los Libres", "address": "Colón 840", "city": "Paso de los Libres", "cp": "3230", "province_code": "W", "province": "Corrientes"},
+    # Misiones (N)
     {"code": "N3300", "name": "Sucursal Correo Argentino Posadas", "address": "Bolívar 1919", "city": "Posadas", "cp": "3300", "province_code": "N", "province": "Misiones"},
+    {"code": "N3360", "name": "Sucursal Correo Argentino Oberá", "address": "Av. Libertad 210", "city": "Oberá", "cp": "3360", "province_code": "N", "province": "Misiones"},
+    {"code": "N3380", "name": "Sucursal Correo Argentino Eldorado", "address": "Av. San Martín 1640", "city": "Eldorado", "cp": "3380", "province_code": "N", "province": "Misiones"},
+    {"code": "N3370", "name": "Sucursal Correo Argentino Puerto Iguazú", "address": "Av. San Martín 190", "city": "Puerto Iguazú", "cp": "3370", "province_code": "N", "province": "Misiones"},
+    # Chaco (H)
     {"code": "H3500", "name": "Sucursal Correo Argentino Resistencia", "address": "Av. Sarmiento 199", "city": "Resistencia", "cp": "3500", "province_code": "H", "province": "Chaco"},
-    {"code": "J5400", "name": "Sucursal Correo Argentino San Juan", "address": "Av. José Ignacio de la Roza 259", "city": "San Juan", "cp": "5400", "province_code": "J", "province": "San Juan"},
-    {"code": "D5700", "name": "Sucursal Correo Argentino San Luis", "address": "Av. Illia 298", "city": "San Luis", "cp": "5700", "province_code": "D", "province": "San Luis"},
+    {"code": "H3700", "name": "Sucursal Correo Argentino Sáenz Peña", "address": "San Martín 560", "city": "Presidencia Roque Sáenz Peña", "cp": "3700", "province_code": "H", "province": "Chaco"},
+    {"code": "H3540", "name": "Sucursal Correo Argentino Villa Ángela", "address": "25 de Mayo 310", "city": "Villa Ángela", "cp": "3540", "province_code": "H", "province": "Chaco"},
+    # Neuquén (Q)
+    {"code": "Q8300", "name": "Sucursal Correo Argentino Neuquén Capital", "address": "Rivadavia 155", "city": "Neuquén", "cp": "8300", "province_code": "Q", "province": "Neuquén"},
+    {"code": "Q8370", "name": "Sucursal Correo Argentino San Martín de los Andes", "address": "Av. San Martín 860", "city": "San Martín de los Andes", "cp": "8370", "province_code": "Q", "province": "Neuquén"},
+    {"code": "Q8340", "name": "Sucursal Correo Argentino Zapala", "address": "Av. San Martín 350", "city": "Zapala", "cp": "8340", "province_code": "Q", "province": "Neuquén"},
+    {"code": "Q8322", "name": "Sucursal Correo Argentino Cutral Có", "address": "Carlos H. Rodríguez 220", "city": "Cutral Có", "cp": "8322", "province_code": "Q", "province": "Neuquén"},
+    # Río Negro (R)
+    {"code": "R8400", "name": "Sucursal Correo Argentino Bariloche", "address": "Moreno 175", "city": "San Carlos de Bariloche", "cp": "8400", "province_code": "R", "province": "Río Negro"},
+    {"code": "R8324", "name": "Sucursal Correo Argentino Cipolletti", "address": "Roca 450", "city": "Cipolletti", "cp": "8324", "province_code": "R", "province": "Río Negro"},
+    {"code": "R8332", "name": "Sucursal Correo Argentino General Roca", "address": "Tucumán 550", "city": "General Roca", "cp": "8332", "province_code": "R", "province": "Río Negro"},
+    {"code": "R8500", "name": "Sucursal Correo Argentino Viedma", "address": "Rivadavia 151", "city": "Viedma", "cp": "8500", "province_code": "R", "province": "Río Negro"},
+    # Chubut (U)
+    {"code": "U9000", "name": "Sucursal Correo Argentino Comodoro Rivadavia", "address": "San Martín 301", "city": "Comodoro Rivadavia", "cp": "9000", "province_code": "U", "province": "Chubut"},
+    {"code": "U9120", "name": "Sucursal Correo Argentino Puerto Madryn", "address": "Belgrano 210", "city": "Puerto Madryn", "cp": "9120", "province_code": "U", "province": "Chubut"},
+    {"code": "U9100", "name": "Sucursal Correo Argentino Trelew", "address": "25 de Mayo 180", "city": "Trelew", "cp": "9100", "province_code": "U", "province": "Chubut"},
+    {"code": "U9200", "name": "Sucursal Correo Argentino Esquel", "address": "Av. Fontana 540", "city": "Esquel", "cp": "9200", "province_code": "U", "province": "Chubut"},
+    # San Juan (J), San Luis (D), Jujuy (Y), Santiago del Estero (G)
+    {"code": "J5400", "name": "Sucursal Correo Argentino San Juan Capital", "address": "Av. José Ignacio de la Roza 259", "city": "San Juan", "cp": "5400", "province_code": "J", "province": "San Juan"},
+    {"code": "J5425", "name": "Sucursal Correo Argentino Rawson (SJ)", "address": "Av. España Sur 480", "city": "Rawson", "cp": "5425", "province_code": "J", "province": "San Juan"},
+    {"code": "D5700", "name": "Sucursal Correo Argentino San Luis Capital", "address": "Av. Illia 298", "city": "San Luis", "cp": "5700", "province_code": "D", "province": "San Luis"},
+    {"code": "D5730", "name": "Sucursal Correo Argentino Villa Mercedes", "address": "Pedernera 420", "city": "Villa Mercedes", "cp": "5730", "province_code": "D", "province": "San Luis"},
     {"code": "Y4600", "name": "Sucursal Correo Argentino San Salvador de Jujuy", "address": "Independencia 290", "city": "San Salvador de Jujuy", "cp": "4600", "province_code": "Y", "province": "Jujuy"},
+    {"code": "Y4612", "name": "Sucursal Correo Argentino Palpalá", "address": "Av. Martijena 210", "city": "Palpalá", "cp": "4612", "province_code": "Y", "province": "Jujuy"},
+    {"code": "Y4512", "name": "Sucursal Correo Argentino Libertador Gral. San Martín", "address": "Av. Libertad 340", "city": "Ledesma", "cp": "4512", "province_code": "Y", "province": "Jujuy"},
     {"code": "G4200", "name": "Sucursal Correo Argentino Santiago del Estero", "address": "Buenos Aires 198", "city": "Santiago del Estero", "cp": "4200", "province_code": "G", "province": "Santiago del Estero"},
+    {"code": "G4300", "name": "Sucursal Correo Argentino La Banda", "address": "Av. Belgrano 320", "city": "La Banda", "cp": "4300", "province_code": "G", "province": "Santiago del Estero"},
+    {"code": "G4220", "name": "Sucursal Correo Argentino Termas de Río Hondo", "address": "Rivadavia 280", "city": "Termas de Río Hondo", "cp": "4220", "province_code": "G", "province": "Santiago del Estero"},
+    # La Pampa (L), Catamarca (K), La Rioja (F), Formosa (P), Santa Cruz (Z), Tierra del Fuego (V)
     {"code": "L6300", "name": "Sucursal Correo Argentino Santa Rosa", "address": "Hilario Lagos 250", "city": "Santa Rosa", "cp": "6300", "province_code": "L", "province": "La Pampa"},
-    {"code": "K4700", "name": "Sucursal Correo Argentino Catamarca", "address": "San Martín 753", "city": "San Fernando del Valle de Catamarca", "cp": "4700", "province_code": "K", "province": "Catamarca"},
-    {"code": "F5300", "name": "Sucursal Correo Argentino La Rioja", "address": "Av. Perón 258", "city": "La Rioja", "cp": "5300", "province_code": "F", "province": "La Rioja"},
-    {"code": "P3600", "name": "Sucursal Correo Argentino Formosa", "address": "25 de Mayo 310", "city": "Formosa", "cp": "3600", "province_code": "P", "province": "Formosa"},
+    {"code": "L6360", "name": "Sucursal Correo Argentino General Pico", "address": "Calle 17 Nº 820", "city": "General Pico", "cp": "6360", "province_code": "L", "province": "La Pampa"},
+    {"code": "K4700", "name": "Sucursal Correo Argentino Catamarca Capital", "address": "San Martín 753", "city": "San Fernando del Valle de Catamarca", "cp": "4700", "province_code": "K", "province": "Catamarca"},
+    {"code": "F5300", "name": "Sucursal Correo Argentino La Rioja Capital", "address": "Av. Perón 258", "city": "La Rioja", "cp": "5300", "province_code": "F", "province": "La Rioja"},
+    {"code": "F5360", "name": "Sucursal Correo Argentino Chilecito", "address": "Castro y Bazán 120", "city": "Chilecito", "cp": "5360", "province_code": "F", "province": "La Rioja"},
+    {"code": "P3600", "name": "Sucursal Correo Argentino Formosa Capital", "address": "25 de Mayo 310", "city": "Formosa", "cp": "3600", "province_code": "P", "province": "Formosa"},
+    {"code": "P3610", "name": "Sucursal Correo Argentino Clorinda", "address": "Av. San Martín 940", "city": "Clorinda", "cp": "3610", "province_code": "P", "province": "Formosa"},
     {"code": "Z9400", "name": "Sucursal Correo Argentino Río Gallegos", "address": "Av. Kirchner 893", "city": "Río Gallegos", "cp": "9400", "province_code": "Z", "province": "Santa Cruz"},
+    {"code": "Z9011", "name": "Sucursal Correo Argentino Caleta Olivia", "address": "Av. Independencia 140", "city": "Caleta Olivia", "cp": "9011", "province_code": "Z", "province": "Santa Cruz"},
+    {"code": "Z9405", "name": "Sucursal Correo Argentino El Calafate", "address": "Av. del Libertador 1133", "city": "El Calafate", "cp": "9405", "province_code": "Z", "province": "Santa Cruz"},
     {"code": "V9410", "name": "Sucursal Correo Argentino Ushuaia", "address": "San Martín 499", "city": "Ushuaia", "cp": "9410", "province_code": "V", "province": "Tierra del Fuego"},
+    {"code": "V9420", "name": "Sucursal Correo Argentino Río Grande", "address": "Rivadavia 580", "city": "Río Grande", "cp": "9420", "province_code": "V", "province": "Tierra del Fuego"},
 ]
 
 _CA_AGENCY_CACHE = {}
@@ -1694,7 +1798,7 @@ def fetch_micorreo_agencies(province_raw: str = '', ca_user: str = '', ca_pass: 
                     raw_ag = json.loads(a_rs.read().decode('utf-8'))
                 items = raw_ag if isinstance(raw_ag, list) else (raw_ag.get('agencies') or [])
                 out = []
-                for ag in items[:120]:
+                for ag in items[:300]:
                     loc = ag.get('location') or {}
                     adr = loc.get('address') or {}
                     st_name = adr.get('streetName') or ''
@@ -2506,6 +2610,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         if path == '/api/public/correo-argentino/agencies':
             query = parse_qs(parsed.query)
             prov_q = (query.get('province', [''])[0] or '').strip()
+            raw_q = (query.get('q', [''])[0] or '').strip()
+            q_search = slugify(raw_q).replace('-', ' ') if raw_q else ''
+            cp_q = extract_ar_cp_number((query.get('cp', [''])[0] or '').strip())
             slug_q = re.sub(r'[^a-z0-9\-]', '', (query.get('slug', [''])[0] or '').strip().lower())[:64]
             ca_u, ca_p, ca_agr = '', '', ''
             if slug_q:
@@ -2519,10 +2626,23 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 finally:
                     conn.close()
             src, ags = fetch_micorreo_agencies(prov_q, ca_u, ca_p, ca_agr)
+            out_ags = list(ags)
+            if q_search:
+                terms = [t for t in q_search.split() if t]
+                out_ags = [
+                    a for a in out_ags
+                    if all(
+                        t in slugify(f"{a.get('name','')} {a.get('address','')} {a.get('city','')} {a.get('cp','')} {a.get('province','')}").replace('-', ' ')
+                        for t in terms
+                    )
+                ]
+            if cp_q >= 1000:
+                out_ags.sort(key=lambda a: (abs(extract_ar_cp_number(a.get('cp', '')) - cp_q) if extract_ar_cp_number(a.get('cp', '')) >= 1000 else 99999, a.get('city', '')))
             self.send_json(200, {
                 'source': src,
+                'total': len(out_ags),
                 'provinces': [{'code': c, 'name': n} for c, n, _ in AR_PROVINCES],
-                'agencies': ags
+                'agencies': out_ags
             })
             return
 

@@ -454,12 +454,17 @@
               </datalist>
             </div>
 
-            <div id="co-branch-box" class="hidden space-y-2">
-              <label class="text-xs font-semibold text-slate-600 block">Sucursal de Correo Argentino más cercana (nombre y dirección) *</label>
-              <select id="co-branch-select" onchange="onSelectCorreoAgency(this.value)" class="hidden w-full px-3.5 py-2.5 bg-amber-50 border border-amber-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-none">
-                <option value="">Elegir sucursal oficial de Correo Argentino...</option>
-              </select>
-              <input type="text" id="co-branch-name" maxlength="120" placeholder="Ej: Sucursal Palermo — Av. Santa Fe 3120" class="w-full px-3.5 py-2.5 bg-amber-50/50 focus:bg-white border border-amber-300 rounded-xl font-medium focus:outline-none">
+            <div id="co-branch-box" class="hidden space-y-2.5 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <label class="text-xs font-extrabold text-amber-950 block">📮 Sucursal Oficial de Correo Argentino (Todo el País) *</label>
+                <a href="https://www.correoargentino.com.ar/formularios/sucursales" target="_blank" rel="noopener noreferrer" class="text-[11px] font-bold text-sky-700 hover:underline">🗺️ Mapa oficial ↗</a>
+              </div>
+              <input type="text" id="co-branch-search" oninput="renderCorreoAgencyCards()" placeholder="🔎 Buscar por ciudad, barrio, calle o CP (ej: Tandil, Bariloche, 5000)..." class="w-full px-3.5 py-2 bg-white border border-amber-300 rounded-xl text-xs font-medium focus:outline-none focus:border-amber-500">
+              <div id="co-branch-cards" class="space-y-1.5 max-h-48 overflow-y-auto pr-1"></div>
+              <div>
+                <label class="text-[11px] font-bold text-slate-600 block mb-1">Sucursal elegida (o escribe tu localidad si no aparece arriba) *</label>
+                <input type="text" id="co-branch-name" maxlength="120" placeholder="Ej: Sucursal Palermo — Av. Santa Fe 3120" class="w-full px-3.5 py-2.5 bg-white border border-amber-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-none">
+              </div>
             </div>
           </div>
 
@@ -944,39 +949,81 @@
     }
 
     let _caAgenciesList = [];
+    let _caSelectedCode = '';
     async function loadCorreoAgenciesForCheckout() {
-      const sel = document.getElementById('co-branch-select');
-      if (!sel) return;
+      const box = document.getElementById('co-branch-cards');
+      if (!box) return;
       const prov = (document.getElementById('co-province')?.value || '').trim();
+      const cpVal = (document.getElementById('co-cp')?.value || '').trim();
+      box.innerHTML = '<p class="text-[11px] text-slate-500 text-center py-2">Buscando sucursales oficiales de Correo Argentino...</p>';
       try {
         const qs = new URLSearchParams();
         if (prov) qs.set('province', prov);
+        if (cpVal) qs.set('cp', cpVal);
         if (store?.slug) qs.set('slug', store.slug);
         const resp = await fetch(`/api/public/correo-argentino/agencies?${qs.toString()}`);
         const data = await resp.json();
         _caAgenciesList = Array.isArray(data.agencies) ? data.agencies : [];
-        if (_caAgenciesList.length) {
-          sel.innerHTML = '<option value="">📮 Elegir sucursal oficial de Correo Argentino...</option>' +
-            _caAgenciesList.map((a, i) => `<option value="${i}">${esc(a.name)}${a.address ? ' — ' + esc(a.address) : ''} (${esc(a.city || a.province)})</option>`).join('');
-          sel.classList.remove('hidden');
-        } else {
-          sel.classList.add('hidden');
-        }
-      } catch (e) {}
+        renderCorreoAgencyCards();
+      } catch (e) {
+        box.innerHTML = '<p class="text-[11px] text-slate-500 py-1">Escribe abajo el nombre y dirección de tu sucursal de Correo Argentino.</p>';
+      }
+    }
+
+    function renderCorreoAgencyCards() {
+      const box = document.getElementById('co-branch-cards');
+      if (!box) return;
+      const qRaw = (document.getElementById('co-branch-search')?.value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      const cpUser = extractArCpNumber(document.getElementById('co-cp')?.value || '');
+      let list = _caAgenciesList.slice();
+      if (qRaw) {
+        const terms = qRaw.split(/\s+/).filter(Boolean);
+        list = list.filter(a => {
+          const hay = `${a.name || ''} ${a.address || ''} ${a.city || ''} ${a.cp || ''} ${a.province || ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          return terms.every(t => hay.includes(t));
+        });
+      }
+      if (!list.length) {
+        box.innerHTML = '<p class="text-[11px] text-amber-900 bg-white rounded-xl p-2.5 border border-amber-200">No encontramos coincidencia en esa búsqueda. Puedes escribir directamente el nombre y dirección de tu sucursal debajo o consultarla en el <strong>Mapa oficial ↗</strong>.</p>';
+        return;
+      }
+      box.innerHTML = list.slice(0, 30).map((a, idx) => {
+        const realIdx = _caAgenciesList.indexOf(a);
+        const isSel = _caSelectedCode && _caSelectedCode === a.code;
+        const isNearest = idx === 0 && cpUser >= 1000 && !qRaw;
+        const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`Correo Argentino ${a.address || a.name}, ${a.city || ''}, ${a.province || ''}, Argentina`)}`;
+        return `
+          <div onclick="onSelectCorreoAgency(${realIdx})" class="p-2.5 rounded-xl border cursor-pointer transition-all flex items-start justify-between gap-2 ${isSel ? 'bg-emerald-50 border-2 border-emerald-500 shadow-sm' : 'bg-white hover:bg-amber-50/70 border-slate-200'}">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <p class="text-xs font-extrabold text-slate-900 leading-tight">${esc(a.name)}</p>
+                ${isNearest ? '<span class="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-black">⭐ Más cercana</span>' : ''}
+              </div>
+              <p class="text-[11px] text-slate-600 mt-0.5">📍 ${esc(a.address || 'Sucursal oficial')} · ${esc(a.city || '')} (CP ${esc(a.cp || '-')}) · ${esc(a.province || '')}</p>
+            </div>
+            <div class="flex flex-col items-end gap-1 shrink-0">
+              <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${isSel ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-white'}">${isSel ? '✓ Elegida' : 'Elegir'}</span>
+              <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" class="text-[10px] font-bold text-sky-700 hover:underline">Ver Mapa ↗</a>
+            </div>
+          </div>
+        `;
+      }).join('');
     }
 
     function onSelectCorreoAgency(idxStr) {
       const idx = parseInt(idxStr, 10);
       const ag = _caAgenciesList[idx];
       if (!ag) return;
+      _caSelectedCode = ag.code || '';
       const brInp = document.getElementById('co-branch-name');
       const cityInp = document.getElementById('co-city');
       const cpInp = document.getElementById('co-cp');
       const provInp = document.getElementById('co-province');
       if (brInp) brInp.value = `${ag.name}${ag.address ? ' — ' + ag.address : ''}`;
       if (cityInp && ag.city) cityInp.value = ag.city;
-      if (cpInp && ag.cp) { cpInp.value = ag.cp; onPostalCodeInput(ag.cp); }
+      if (cpInp && ag.cp) { cpInp.value = ag.cp; onPostalCodeInput(ag.cp, true); }
       if (provInp && ag.province) provInp.value = ag.province;
+      renderCorreoAgencyCards();
       updateCartBar();
     }
 
@@ -1451,17 +1498,17 @@
       return m ? parseInt(m[1], 10) : 0;
     }
 
-    function onPostalCodeInput(val) {
+    function onPostalCodeInput(val, skipReloadAgencies = false) {
       const cpNum = extractArCpNumber(val);
       const hintEl = document.getElementById('co-cp-zone-hint');
       const provInp = document.getElementById('co-province');
       let label = '';
       let autoProv = '';
-      if (cpNum >= 1000 && cpNum <= 1499) { label = 'Zona AMBA / CABA detectada'; autoProv = 'CABA'; }
+      if (cpNum >= 1000 && cpNum <= 1499) { label = 'Zona AMBA / CABA detectada'; autoProv = 'Ciudad Autónoma de Buenos Aires'; }
       else if (cpNum >= 1500 && cpNum <= 1999) { label = 'Zona GBA / Buenos Aires detectada'; autoProv = 'Buenos Aires'; }
       else if (cpNum >= 2000 && cpNum <= 3099) { label = 'Zona Centro (Santa Fe) detectada'; autoProv = 'Santa Fe'; }
       else if (cpNum >= 5000 && cpNum <= 5999) { label = 'Zona Centro / Cuyo detectada'; autoProv = cpNum < 5500 ? 'Córdoba' : 'Mendoza'; }
-      else if (cpNum >= 8000 && cpNum <= 9499) { label = 'Zona Patagonia / Sur detectada'; autoProv = cpNum >= 9400 ? 'Tierra del Fuego' : 'Patagonia'; }
+      else if (cpNum >= 8000 && cpNum <= 9499) { label = 'Zona Patagonia / Sur detectada'; autoProv = cpNum >= 9400 ? 'Tierra del Fuego' : 'Río Negro'; }
       else if (cpNum >= 3100 && cpNum <= 7999) { label = 'Envío Nacional calculado por CP'; }
 
       if (hintEl) {
@@ -1474,7 +1521,9 @@
       }
       if (autoProv && provInp && !provInp.value.trim()) {
         provInp.value = autoProv;
-        if (selectedDelivery === 'branch') loadCorreoAgenciesForCheckout();
+      }
+      if (!skipReloadAgencies && selectedDelivery === 'branch' && cpNum >= 1000) {
+        loadCorreoAgenciesForCheckout();
       }
       updateCartBar();
     }
