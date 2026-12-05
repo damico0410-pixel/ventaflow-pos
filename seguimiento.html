@@ -467,16 +467,50 @@
       } catch (e) {}
     }
 
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const rawData = window.atob(base64);
+      const output = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) output[i] = rawData.charCodeAt(i);
+      return output;
+    }
+
+    async function subscribeWebPushForOrder(reg) {
+      if (!reg || !reg.pushManager || !activeTrackingCode) return;
+      try {
+        const kr = await fetch('/api/push/vapid-public-key');
+        const kd = await kr.json();
+        if (!kd.ok || !kd.publicKey) return;
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(kd.publicKey)
+          });
+        }
+        if (sub) {
+          await fetch('/api/push/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ tracking_code: activeTrackingCode, subscription: sub.toJSON() })
+          });
+        }
+      } catch (e) {}
+    }
+
     async function enableBuyerOrderPush() {
       playBuyerAlertChime();
       try {
-        if ('serviceWorker' in navigator) await navigator.serviceWorker.register('/sw.js');
+        let reg = null;
+        if ('serviceWorker' in navigator) reg = await navigator.serviceWorker.register('/sw.js');
         if ('Notification' in window) {
           const perm = await Notification.requestPermission();
           if (perm === 'granted') {
+            if (reg) await subscribeWebPushForOrder(reg);
             localStorage.setItem('vf_buyer_push_on', '1');
             syncPushButtonUI();
-            showToast('¡Alertas activadas en tu celular! Te avisaremos cada avance.');
+            showToast('¡Alertas en 2° plano activadas! Te avisaremos incluso con el celular bloqueado.');
             return;
           }
         }

@@ -3119,13 +3119,46 @@
       } catch (e) {}
     }
 
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const rawData = window.atob(base64);
+      const output = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; ++i) output[i] = rawData.charCodeAt(i);
+      return output;
+    }
+
+    async function subscribePosWebPush() {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const kr = await fetch('/api/push/vapid-public-key');
+        const kd = await kr.json();
+        if (!kd.ok || !kd.publicKey) return;
+        let sub = await reg.pushManager.getSubscription();
+        if (!sub) {
+          sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(kd.publicKey)
+          });
+        }
+        if (sub) {
+          await api('/api/push/subscribe', {
+            method: 'POST',
+            body: JSON.stringify({ subscription: sub.toJSON() })
+          });
+        }
+      } catch (e) {}
+    }
+
     async function enableAndTestLiveAlerts() {
       playChimeSound();
       if ('Notification' in window && Notification.permission === 'default') {
         try { await Notification.requestPermission(); } catch (e) {}
       }
       const granted = ('Notification' in window && Notification.permission === 'granted');
-      showQuickToast(granted ? 'Alertas sonoras y notificaciones Push activas' : 'Alerta sonora de pedidos y cobros activada', '🔔');
+      if (granted) await subscribePosWebPush();
+      showQuickToast(granted ? 'Alertas sonoras y Push en 2° plano (pantalla apagada) activas' : 'Alerta sonora de pedidos y cobros activada', '🔔');
     }
 
     function playScannerBeep() {

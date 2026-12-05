@@ -582,7 +582,7 @@ def load_config(conn=None):
                 k, val = r['key'], r['value']
                 if k == 'MASTER_KEY_HEX' or val is None or val == '':
                     continue
-                if k in ('PLATFORM_MP_ACCESS_TOKEN', 'SMTP_PASS', 'ADMIN_TOTP_SECRET', 'ADMIN_TOTP_PENDING_SECRET'):
+                if k in ('PLATFORM_MP_ACCESS_TOKEN', 'SMTP_PASS', 'ADMIN_TOTP_SECRET', 'ADMIN_TOTP_PENDING_SECRET', 'VAPID_PRIVATE_PEM'):
                     cfg[k] = decrypt_secret(val, conn)
                 else:
                     cfg[k] = val
@@ -608,7 +608,7 @@ def save_config(new_cfg, conn=None):
             if v is None:
                 continue
             val_str = str(v)
-            if k in ('PLATFORM_MP_ACCESS_TOKEN', 'SMTP_PASS', 'ADMIN_TOTP_SECRET', 'ADMIN_TOTP_PENDING_SECRET') and val_str:
+            if k in ('PLATFORM_MP_ACCESS_TOKEN', 'SMTP_PASS', 'ADMIN_TOTP_SECRET', 'ADMIN_TOTP_PENDING_SECRET', 'VAPID_PRIVATE_PEM') and val_str:
                 val_str = encrypt_secret(val_str, conn)
             conn.execute(
                 '''INSERT INTO platform_settings (key, value) VALUES (?, ?)
@@ -1695,6 +1695,96 @@ _ORDER_SSE_WAITERS = {}
 _CA_MANUAL_SYNC_COOLDOWN = {}
 
 
+_VAPID_LOCK = threading.Lock()
+_VAPID_CACHE = {'pub': '', 'priv': ''}
+
+
+def get_or_create_vapid_keys(conn=None):
+    with _VAPID_LOCK:
+        if _VAPID_CACHE['pub'] and _VAPID_CACHE['priv']:
+            return _VAPID_CACHE['pub'], _VAPID_CACHE['priv']
+        cfg = load_config(conn)
+        pub = (cfg.get('VAPID_PUBLIC_KEY') or '').strip()
+        priv = (cfg.get('VAPID_PRIVATE_PEM') or '').strip()
+        if pub and priv:
+            _VAPID_CACHE['pub'] = pub
+            _VAPID_CACHE['priv'] = priv
+            return pub, priv
+        try:
+            from cryptography.hazmat.primitives.asymmetric import ec
+            from cryptography.hazmat.primitives import serialization
+            key = ec.generate_private_key(ec.SECP256R1())
+            priv_pem = key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption()
+            ).decode('ascii')
+            pub_raw = key.public_key().public_bytes(
+                encoding=serialization.Encoding.X962,
+                format=serialization.PublicFormat.UncompressedPoint
+            )
+            pub_b64 = base64.urlsafe_b64encode(pub_raw).decode('ascii').rstrip('=')
+            save_config({'VAPID_PUBLIC_KEY': pub_b64, 'VAPID_PRIVATE_PEM': priv_pem}, conn)
+            _VAPID_CACHE['pub'] = pub_b64
+            _VAPID_CACHE['priv'] = priv_pem
+            return pub_b64, priv_pem
+        except Exception:
+            return '', ''
+
+
+def send_web_push_async(user_id=None, tracking_code: str = '', title: str = '', body: str = '', url: str = '/', tag: str = 'ventaflow-live', badge_count: int = 1):
+    def _worker():
+        try:
+            from pywebpush import webpush, WebPushException
+        except Exception:
+            return
+        conn = get_db()
+        try:
+            pub, priv_pem = get_or_create_vapid_keys(conn)
+            if not (pub and priv_pem):
+                return
+            rows = []
+            if tracking_code:
+                rows = conn.execute('SELECT id, endpoint, subscription_json FROM push_subscriptions WHERE tracking_code = ?', (tracking_code.upper(),)).fetchall()
+            elif user_id:
+                rows = conn.execute('SELECT id, endpoint, subscription_json FROM push_subscriptions WHERE user_id = ? AND tracking_code = ?', (int(user_id), '')).fetchall()
+            if not rows:
+                return
+            payload = json.dumps({
+                'title': title[:90],
+                'body': body[:180],
+                'url': url,
+                'tag': tag,
+                'badgeCount': badge_count
+            }, ensure_ascii=False)
+            for r in rows:
+                try:
+                    sub_info = json.loads(r['subscription_json'] or '{}')
+                    if not sub_info.get('endpoint'):
+                        continue
+                    webpush(
+                        subscription_info=sub_info,
+                        data=payload,
+                        vapid_private_key=priv_pem,
+                        vapid_claims={'sub': 'mailto:notificaciones@ventaflow.app'},
+                        timeout=8
+                    )
+                except WebPushException as ex:
+                    resp = getattr(ex, 'response', None)
+                    if resp is not None and getattr(resp, 'status_code', 0) in (404, 410):
+                        try:
+                            conn.execute('DELETE FROM push_subscriptions WHERE id = ?', (r['id'],))
+                            conn.commit()
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+        finally:
+            conn.close()
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 def notify_order_realtime(tracking_code: str):
     code = str(tracking_code or '').strip().upper()
     if not code:
@@ -2618,6 +2708,15 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(e.code, {'error': e.read().decode('utf-8', errors='ignore')})
                 except Exception as e:
                     self.send_json(500, {'error': str(e)})
+            finally:
+                conn.close()
+            return
+
+        if path == '/api/push/vapid-public-key':
+            conn = get_db()
+            try:
+                pub, _ = get_or_create_vapid_keys(conn)
+                self.send_json(200, {'ok': bool(pub), 'publicKey': pub})
             finally:
                 conn.close()
             return
@@ -3688,6 +3787,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                                 )
                                 conn.commit()
                                 notify_order_realtime(ord_row['tracking_code'])
+                                send_web_push_async(user_id=owner_id, title='💰 ¡Pago acreditado en Mercado Pago!', body=f"Pedido {ord_row['tracking_code']} abonado automáticamente.", url='/index.html', tag='vf-paid')
+                                send_web_push_async(tracking_code=ord_row['tracking_code'], title='✅ ¡Pago acreditado!', body='Tu pedido pasó automáticamente a la estación de empaquetado en vivo.', url=f"/seguimiento.html?code={ord_row['tracking_code']}", tag=f"vf-{ord_row['tracking_code']}")
             except Exception as e:
                 print("Order MP webhook error:", e)
             finally:
@@ -4077,6 +4178,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
                 if updated:
                     notify_order_realtime(updated['tracking_code'])
+                    if cur_st == 'preparing' and checked == 1:
+                        send_web_push_async(tracking_code=updated['tracking_code'], title='🧑‍🔧 ¡Estamos armando tu paquete!', body=f"Controlando unidades de tu pedido {updated['folio_number']} en vivo.", url=f"/seguimiento.html?code={updated['tracking_code']}", tag=f"vf-{updated['tracking_code']}")
                 self.send_json(200, {'ok': True, 'order': dict(updated)})
             finally:
                 conn.close()
@@ -4112,6 +4215,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
                 if updated:
                     notify_order_realtime(updated['tracking_code'])
+                    send_web_push_async(tracking_code=updated['tracking_code'], title='📦 ¡Tu paquete ya está empacado!', body=f"Control completado con foto real de tu pedido {updated['folio_number']}.", url=f"/seguimiento.html?code={updated['tracking_code']}", tag=f"vf-{updated['tracking_code']}")
                 if order['customer_email']:
                     prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
                     b_url = self.get_base_url(conn)
@@ -4155,6 +4259,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order['id'],)).fetchone()
                 if updated:
                     notify_order_realtime(updated['tracking_code'])
+                    send_web_push_async(tracking_code=updated['tracking_code'], title='🚚 ¡Tu pedido salió en camino!', body=f"{carrier} · Guía {guide} (Pedido {updated['folio_number']}).", url=f"/seguimiento.html?code={updated['tracking_code']}", tag=f"vf-{updated['tracking_code']}")
                 if order['customer_email']:
                     prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
                     b_url = self.get_base_url(conn)
@@ -4793,6 +4898,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     conn.execute('UPDATE store_profiles SET next_folio_number = ? WHERE user_id = ?', (folio_num + 1, owner['id']))
                     upsert_customer_record(conn, owner['id'], cname, cphone, caddr, 'Tienda Web', ccp, ccity, cprov, inc_order=True)
                     conn.commit()
+                send_web_push_async(user_id=owner['id'], title=f"🛍️ Nuevo pedido {folio_str}", body=f"{cname} · {profile['currency_symbol'] or '$'} {grand_total:,.0f}", url='/index.html', tag='vf-new-order')
 
                 mp_link = ''
                 mp_warning = ''
@@ -5656,6 +5762,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (oid, user['id'])).fetchone()
                 if order:
                     notify_order_realtime(order['tracking_code'])
+                    if notify_stage == 'at_branch':
+                        send_web_push_async(tracking_code=order['tracking_code'], title='📍 ¡Tu paquete llegó a la Sucursal!', body=f"Retira tu pedido {order['folio_number']} en Correo Argentino con DNI y guía {order['shipping_tracking'] or ''}.", url=f"/seguimiento.html?code={order['tracking_code']}", tag=f"vf-{order['tracking_code']}")
+                    elif body.get('payment_status') == 'paid':
+                        send_web_push_async(tracking_code=order['tracking_code'], title='✅ ¡Pago confirmado!', body=f"Tu pedido {order['folio_number']} ya pasó al empaquetado en vivo.", url=f"/seguimiento.html?code={order['tracking_code']}", tag=f"vf-{order['tracking_code']}")
                 if notify_stage and order and ('customer_email' in order.keys()) and order['customer_email']:
                     prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
                     b_url = self.get_base_url(conn)
