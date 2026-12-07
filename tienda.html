@@ -434,7 +434,7 @@
               </div>
               <div>
                 <label class="text-xs font-semibold text-slate-600 block mb-1">Localidad / Ciudad *</label>
-                <input type="text" id="co-city" maxlength="70" placeholder="Ej: Palermo / Rosario" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
+                <input type="text" id="co-city" oninput="scheduleBranchLookup()" maxlength="70" placeholder="Ej: Palermo / Rosario" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
               </div>
             </div>
 
@@ -482,7 +482,7 @@
                 <label class="text-xs font-extrabold text-amber-950 block">📮 Sucursal Oficial de Correo Argentino (Todo el País) *</label>
                 <a href="https://www.correoargentino.com.ar/formularios/sucursales" target="_blank" rel="noopener noreferrer" class="text-[11px] font-bold text-sky-700 hover:underline">🗺️ Mapa oficial ↗</a>
               </div>
-              <input type="text" id="co-branch-search" oninput="renderCorreoAgencyCards()" placeholder="🔎 Buscar por ciudad, barrio, calle o CP (ej: Tandil, Bariloche, 5000)..." class="w-full px-3.5 py-2 bg-white border border-amber-300 rounded-xl text-xs font-medium focus:outline-none focus:border-amber-500">
+              <input type="text" id="co-branch-search" oninput="onBranchSearchInput()" placeholder="🔎 Buscar por ciudad, barrio, calle o CP (ej: San Justo, Tandil, 1754)..." class="w-full px-3.5 py-2 bg-white border border-amber-300 rounded-xl text-xs font-medium focus:outline-none focus:border-amber-500">
               <div id="co-branch-cards" class="space-y-1.5 max-h-48 overflow-y-auto pr-1"></div>
               <div>
                 <label class="text-[11px] font-bold text-slate-600 block mb-1">Sucursal elegida (o escribe tu localidad si no aparece arriba) *</label>
@@ -981,16 +981,33 @@
 
     let _caAgenciesList = [];
     let _caSelectedCode = '';
+    let _branchLookupTimer = null;
+
+    function scheduleBranchLookup() {
+      if (selectedDelivery !== 'branch') return;
+      clearTimeout(_branchLookupTimer);
+      _branchLookupTimer = setTimeout(loadCorreoAgenciesForCheckout, 320);
+    }
+
+    function onBranchSearchInput() {
+      renderCorreoAgencyCards();
+      scheduleBranchLookup();
+    }
+
     async function loadCorreoAgenciesForCheckout() {
       const box = document.getElementById('co-branch-cards');
       if (!box) return;
       const prov = (document.getElementById('co-province')?.value || '').trim();
       const cpVal = (document.getElementById('co-cp')?.value || '').trim();
-      box.innerHTML = '<p class="text-[11px] text-slate-500 text-center py-2">Buscando sucursales oficiales de Correo Argentino...</p>';
+      const cityVal = (document.getElementById('co-city')?.value || '').trim();
+      const qVal = (document.getElementById('co-branch-search')?.value || '').trim();
+      box.innerHTML = '<p class="text-[11px] text-slate-500 text-center py-2">Consultando sucursales oficiales en Correo Argentino...</p>';
       try {
         const qs = new URLSearchParams();
         if (prov) qs.set('province', prov);
         if (cpVal) qs.set('cp', cpVal);
+        if (cityVal) qs.set('city', cityVal);
+        if (qVal) qs.set('q', qVal);
         if (store?.slug) qs.set('slug', store.slug);
         const resp = await fetch(`/api/public/correo-argentino/agencies?${qs.toString()}`);
         const data = await resp.json();
@@ -1028,9 +1045,11 @@
             <div class="min-w-0">
               <div class="flex items-center gap-1.5 flex-wrap">
                 <p class="text-xs font-extrabold text-slate-900 leading-tight">${esc(a.name)}</p>
+                ${a.official_live ? '<span class="px-1.5 py-0.5 rounded-full bg-sky-100 text-sky-900 text-[9px] font-black">✅ Oficial Correo Arg.</span>' : ''}
                 ${isNearest ? '<span class="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-black">⭐ Más cercana</span>' : ''}
               </div>
               <p class="text-[11px] text-slate-600 mt-0.5">📍 ${esc(a.address || 'Sucursal oficial')} · ${esc(a.city || '')} (CP ${esc(a.cp || '-')}) · ${esc(a.province || '')}</p>
+              ${a.hours ? `<p class="text-[10px] text-slate-500 mt-0.5">🕒 ${esc(a.hours)}</p>` : ''}
             </div>
             <div class="flex flex-col items-end gap-1 shrink-0">
               <span class="px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${isSel ? 'bg-emerald-600 text-white' : 'bg-slate-900 text-white'}">${isSel ? '✓ Elegida' : 'Elegir'}</span>

@@ -7,6 +7,7 @@ import hmac
 import math
 import json
 import gzip
+import html as _html_mod
 import time
 import base64
 import sqlite3
@@ -1832,7 +1833,7 @@ CA_CURATED_AGENCIES = [
     {"code": "B1678", "name": "Sucursal Correo Argentino Caseros", "address": "Av. San Martín 2240", "city": "Caseros", "cp": "1678", "province_code": "B", "province": "Buenos Aires"},
     {"code": "B1704", "name": "Sucursal Correo Argentino Ramos Mejía", "address": "Av. de Mayo 260", "city": "Ramos Mejía", "cp": "1704", "province_code": "B", "province": "Buenos Aires"},
     {"code": "B1708", "name": "Sucursal Correo Argentino Morón", "address": "Alte. Brown 946", "city": "Morón", "cp": "1708", "province_code": "B", "province": "Buenos Aires"},
-    {"code": "B1754", "name": "Sucursal Correo Argentino San Justo", "address": "Arieta 3050", "city": "San Justo", "cp": "1754", "province_code": "B", "province": "Buenos Aires"},
+    {"code": "B1754", "name": "Sucursal Correo Argentino San Justo", "address": "Almafuerte 3171", "city": "San Justo", "cp": "1754", "province_code": "B", "province": "Buenos Aires"},
     {"code": "B1722", "name": "Sucursal Correo Argentino Merlo", "address": "Av. Libertador 490", "city": "Merlo", "cp": "1722", "province_code": "B", "province": "Buenos Aires"},
     {"code": "B1744", "name": "Sucursal Correo Argentino Moreno", "address": "Av. Bartolomé Mitre 2850", "city": "Moreno", "cp": "1744", "province_code": "B", "province": "Buenos Aires"},
     {"code": "B1870", "name": "Sucursal Correo Argentino Avellaneda", "address": "Av. Mitre 630", "city": "Avellaneda", "cp": "1870", "province_code": "B", "province": "Buenos Aires"},
@@ -2128,6 +2129,128 @@ def validate_correo_argentino_7(order_dict: dict) -> dict:
         'cp4': cp4,
         'phone_clean': normalize_ar_phone(phone),
     }
+
+
+_CA_WEB_LOCS_CACHE = {}
+_CA_WEB_SUC_CACHE = {}
+
+
+def _ca_post_wsfacade(params_dict, timeout=8):
+    data = urllib.parse.urlencode(params_dict).encode('utf-8')
+    req = urllib.request.Request(
+        'https://www.correoargentino.com.ar/sites/all/modules/custom/ca_forms/api/wsFacade.php',
+        data=data,
+        headers={
+            'User-Agent': 'Mozilla/5.0 (compatible; VentaFlowPOS/16.0)',
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8'
+        },
+        method='POST'
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode('utf-8-sig', errors='replace')
+
+
+def fetch_correo_web_official_agencies(prov_code: str, cp_q: int = 0, city_q: str = '', q_search: str = ''):
+    """Consulta en vivo el padrón oficial de sucursales y horarios de www.correoargentino.com.ar (con caché 6h)."""
+    if not prov_code:
+        return []
+    now_t = time.time()
+    cached_locs = _CA_WEB_LOCS_CACHE.get(prov_code)
+    if cached_locs and (now_t - cached_locs['at']) < 21600:
+        locs = cached_locs['locs']
+    else:
+        try:
+            raw_locs = _ca_post_wsfacade({'action': 'localidades', 'provincia': prov_code}, timeout=8)
+            locs = json.loads(raw_locs) if raw_locs.strip().startswith('[') else []
+            if locs:
+                _CA_WEB_LOCS_CACHE[prov_code] = {'at': now_t, 'locs': locs}
+        except Exception:
+            locs = []
+    if not locs:
+        return []
+
+    search_norm = slugify(q_search or city_q).replace('-', ' ') if (q_search or city_q) else ''
+    terms = [t for t in search_norm.split() if len(t) >= 2]
+    scored = []
+    for loc in locs:
+        lid = loc.get('id')
+        if not lid:
+            continue
+        lcp = extract_ar_cp_number(loc.get('cp') or '')
+        lname = str(loc.get('nombre') or '').strip()
+        lpart = str(loc.get('partido') or '').strip()
+        hay = slugify(f"{lname} {lpart} {lcp}").replace('-', ' ')
+        score = 999999
+        if cp_q >= 1000 and lcp == cp_q:
+            score = 0
+            if terms and all(t in hay for t in terms):
+                score = -10
+        elif terms and all(t in hay for t in terms):
+            score = 5 + (abs(lcp - cp_q) if (cp_q >= 1000 and lcp >= 1000) else 0)
+        elif cp_q >= 1000 and lcp >= 1000 and abs(lcp - cp_q) <= 15:
+            score = 20 + abs(lcp - cp_q)
+        if score < 999999:
+            scored.append((score, loc))
+    scored.sort(key=lambda x: x[0])
+    chosen_locs = []
+    seen_ids = set()
+    for _, loc in scored:
+        lid = str(loc.get('id'))
+        if lid not in seen_ids:
+            seen_ids.add(lid)
+            chosen_locs.append(loc)
+        if len(chosen_locs) >= 3:
+            break
+
+    prov_name = normalize_ar_province(prov_code)[0]
+    results = []
+    seen_addr = set()
+    for loc in chosen_locs:
+        lid = str(loc.get('id'))
+        lcp = str(extract_ar_cp_number(loc.get('cp') or '') or loc.get('cp') or '').strip()
+        lname = str(loc.get('nombre') or '').strip().title()
+        c_suc = _CA_WEB_SUC_CACHE.get(lid)
+        if c_suc and (now_t - c_suc['at']) < 21600:
+            parsed_list = c_suc['branches']
+        else:
+            parsed_list = []
+            try:
+                raw_html = _ca_post_wsfacade({'action': 'sucursales', 'provincia': prov_code, 'localidad': lid, 'servicios': ''}, timeout=8)
+                blocks = re.findall(r'<address>(.*?)</address>(.*?)(?=<address>|$)', raw_html, re.S | re.I)
+                for b_idx, (addr_html, tail_html) in enumerate(blocks[:10]):
+                    lines = [
+                        re.sub(r'\s+', ' ', _html_mod.unescape(re.sub(r'<[^>]+>', '', seg))).strip()
+                        for seg in re.split(r'<br\s*/?>|</br>', addr_html, flags=re.I)
+                    ]
+                    lines = [ln for ln in lines if ln]
+                    if not lines:
+                        continue
+                    title_raw = lines[0]
+                    title_clean = re.sub(r'^SUCURSAL\s*:\s*', '', title_raw, flags=re.I).strip().title()
+                    street = lines[1] if len(lines) > 1 else ''
+                    city_ln = lines[2].title() if len(lines) > 2 else lname
+                    m_hr = re.search(r'HORARIOS\s*:\s*</strong>\s*([^<]+)', tail_html, re.I)
+                    hours = re.sub(r'\s+', ' ', _html_mod.unescape(m_hr.group(1))).strip() if m_hr else ''
+                    parsed_list.append({
+                        'code': f"CA-{prov_code}-{lid}-{b_idx}",
+                        'name': f"Sucursal Correo Argentino {title_clean}" if title_clean else f"Sucursal Correo Argentino {lname}",
+                        'address': street,
+                        'hours': hours,
+                        'city': city_ln or lname,
+                        'cp': lcp,
+                        'province_code': prov_code,
+                        'province': prov_name,
+                        'official_live': True
+                    })
+                _CA_WEB_SUC_CACHE[lid] = {'at': now_t, 'branches': parsed_list}
+            except Exception:
+                parsed_list = []
+        for br in parsed_list:
+            k_dup = f"{br['name'].lower()}|{br['address'].lower()}"
+            if k_dup not in seen_addr:
+                seen_addr.add(k_dup)
+                results.append(br)
+    return results
 
 
 def fetch_micorreo_agencies(province_raw: str = '', ca_user: str = '', ca_pass: str = '', ca_agreement: str = ''):
@@ -3119,6 +3242,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         if path == '/api/public/correo-argentino/agencies':
             query = parse_qs(parsed.query)
             prov_q = (query.get('province', [''])[0] or '').strip()
+            city_q = (query.get('city', [''])[0] or '').strip()
             raw_q = (query.get('q', [''])[0] or '').strip()
             q_search = slugify(raw_q).replace('-', ' ') if raw_q else ''
             cp_q = extract_ar_cp_number((query.get('cp', [''])[0] or '').strip())
@@ -3136,7 +3260,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     conn.close()
             src, ags = fetch_micorreo_agencies(prov_q, ca_u, ca_p, ca_agr)
             out_ags = list(ags)
-            if q_search:
+            _, prov_code = normalize_ar_province(prov_q)
+            if src != 'micorreo_live' and prov_code and (cp_q >= 1000 or city_q or raw_q):
+                live_web = fetch_correo_web_official_agencies(prov_code, cp_q, city_q, raw_q)
+                if live_web:
+                    src = 'correo_argentino_oficial'
+                    out_ags = live_web
+            if q_search and src != 'correo_argentino_oficial':
                 terms = [t for t in q_search.split() if t]
                 out_ags = [
                     a for a in out_ags
@@ -3146,7 +3276,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     )
                 ]
             if cp_q >= 1000:
-                out_ags.sort(key=lambda a: (abs(extract_ar_cp_number(a.get('cp', '')) - cp_q) if extract_ar_cp_number(a.get('cp', '')) >= 1000 else 99999, a.get('city', '')))
+                out_ags.sort(key=lambda a: (0 if a.get('official_live') else 1, abs(extract_ar_cp_number(a.get('cp', '')) - cp_q) if extract_ar_cp_number(a.get('cp', '')) >= 1000 else 99999, a.get('city', '')))
             self.send_json(200, {
                 'source': src,
                 'total': len(out_ags),
