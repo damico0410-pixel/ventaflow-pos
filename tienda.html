@@ -1372,7 +1372,8 @@
       }
       if (btn) btn.disabled = true;
       try {
-        const res = await fetch(`/api/public/store/${encodeURIComponent(storeSlug)}/waitlist`, {
+        const activeSlug = store?.slug || getSlug();
+        const res = await fetch(`/api/public/store/${encodeURIComponent(activeSlug)}/waitlist`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ product_id: detailProduct.id, customer_name: name, customer_phone: phone })
@@ -1688,7 +1689,8 @@
 
     async function fetchLiveShippingQuote() {
       const box = document.getElementById('co-shipping-quote-box');
-      if (!storeSlug || selectedDelivery === 'pickup') {
+      const activeSlug = store?.slug || getSlug();
+      if (!activeSlug || selectedDelivery === 'pickup') {
         liveShippingQuote = null;
         if (box) box.classList.add('hidden');
         updateCartBar();
@@ -1705,7 +1707,7 @@
       try {
         const subOnly = cart.reduce((s, i) => s + getEffectiveUnitPrice(i) * i.quantity, 0);
         const totalWeightG = cart.reduce((s, i) => s + (Number(i.weight_grams || 500) * Number(i.quantity || 1)), 0) || 500;
-        const res = await fetch(`/api/public/store/${encodeURIComponent(storeSlug)}/quote-shipping`, {
+        const res = await fetch(`/api/public/store/${encodeURIComponent(activeSlug)}/quote-shipping`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1862,7 +1864,8 @@
           discRow.classList.add('hidden');
         }
       }
-      document.getElementById('drawer-ship').innerText = t.ship <= 0 ? '¡GRATIS!' : fmt(t.ship);
+      const waitingCpQuote = selectedDelivery !== 'pickup' && store?.auto_correo_shipping !== false && t.ship <= 0 && !(Number(store?.free_shipping_min || 0) > 0 && t.netMerch >= Number(store?.free_shipping_min || 0)) && !liveShippingQuote;
+      document.getElementById('drawer-ship').innerText = waitingCpQuote ? 'Según CP' : (t.ship <= 0 ? '¡GRATIS!' : fmt(t.ship));
       const taxRow = document.getElementById('drawer-tax-row');
       if (t.tax > 0) {
         taxRow.classList.remove('hidden');
@@ -1953,7 +1956,8 @@
 
     let _lastAbandonedSig = '';
     function captureAbandonedCartPing() {
-      if (!storeSlug || !cart.length) return;
+      const activeSlug = store?.slug || getSlug();
+      if (!activeSlug || !cart.length) return;
       const phone = (document.getElementById('co-phone')?.value || '').replace(/\D/g, '');
       const name = (document.getElementById('co-name')?.value || '').trim();
       if (phone.length < 7) return;
@@ -1961,7 +1965,7 @@
       const sig = `${phone}:${cart.length}:${t.total}`;
       if (sig === _lastAbandonedSig) return;
       _lastAbandonedSig = sig;
-      fetch(`/api/public/store/${encodeURIComponent(storeSlug)}/abandoned-cart`, {
+      fetch(`/api/public/store/${encodeURIComponent(activeSlug)}/abandoned-cart`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
