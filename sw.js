@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ventaflow-pos-v15';
+const CACHE_NAME = 'ventaflow-pos-v16';
 const STATIC_PRECACHE = [
   '/',
   '/styles.css',

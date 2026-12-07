@@ -1119,6 +1119,10 @@
               <input type="checkbox" id="setting-allow-pickup" checked>
               <span>🏪 Permitir también "Retiro Gratis en Local / Punto de Entrega"</span>
             </label>
+            <label class="flex items-center gap-2 p-2.5 bg-sky-50/70 border border-sky-200 rounded-xl font-bold text-[11px] text-sky-950 cursor-pointer">
+              <input type="checkbox" id="setting-auto-correo-shipping" checked>
+              <span>📮 Cotizar Correo Argentino automáticamente por CP y Provincia (si no cargas tarifas fijas)</span>
+            </label>
 
             <!-- Tarifas Opcionales por Zona (Desplegable para cero saturación) -->
             <details class="vf-section bg-slate-50 rounded-2xl border border-slate-200 overflow-hidden">
@@ -1160,11 +1164,22 @@
               </div>
             </div>
 
+            <label class="flex items-center justify-between gap-2 p-2.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 cursor-pointer">
+              <div class="min-w-0">
+                <span class="font-extrabold text-emerald-950 text-[11px] block">💵 Ofrecer pago en Efectivo / Contra entrega</span>
+                <span class="text-[10px] text-slate-600 block">Actívalo o desactívalo según si aceptás efectivo en tu tienda web</span>
+              </div>
+              <input type="checkbox" id="setting-cash-on-delivery" checked class="w-4 h-4 accent-emerald-600 shrink-0">
+            </label>
+
             <!-- Promo Automática en Tienda Online + API Oficial Correo Argentino MiCorreo -->
             <div class="p-3 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2">
               <div class="flex items-center justify-between gap-2">
                 <label class="font-extrabold text-violet-950 block text-[11px]">🔥 Promoción Automática en Carrito Web (se descuenta sola en Mercado Pago)</label>
-                <button type="button" onclick="openCouponsModal()" class="px-2.5 py-1 rounded-xl bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 font-extrabold text-[10px] shrink-0">🎟️ Cupones</button>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" onclick="openCategoriesModal()" class="px-2.5 py-1 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 font-extrabold text-[10px]">🏷️ Categorías</button>
+                  <button type="button" onclick="openCouponsModal()" class="px-2.5 py-1 rounded-xl bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 font-extrabold text-[10px]">🎟️ Cupones</button>
+                </div>
               </div>
               <div class="grid grid-cols-3 gap-2">
                 <select id="setting-auto-promo-type" class="col-span-2 px-2.5 py-2 bg-white border border-violet-200 rounded-xl font-bold text-[11px] text-slate-800">
@@ -1700,17 +1715,25 @@
       </div>
       <div class="grid grid-cols-2 gap-2">
         <div>
-          <label class="font-bold text-slate-700 block">Categoría</label>
-          <input type="text" id="prod-category" list="pos-categories-datalist" placeholder="General" class="w-full min-w-0 mt-1 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl">
+          <div class="flex items-center justify-between">
+            <label class="font-bold text-slate-700 block">Categoría</label>
+            <button type="button" onclick="openCategoriesModal()" class="text-sky-700 text-[10px] font-bold hover:underline">🏷️ Gestionar</button>
+          </div>
+          <input type="text" id="prod-category" list="pos-categories-datalist" oninput="syncProductSubcategoryDatalist()" onchange="syncProductSubcategoryDatalist()" placeholder="General" class="w-full min-w-0 mt-1 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl">
           <datalist id="pos-categories-datalist"></datalist>
         </div>
         <div>
-          <div class="flex items-center justify-between">
-            <label class="font-bold text-slate-700 block">Código / SKU</label>
-            <button type="button" onclick="scanBarcodeForProductField()" class="text-purple-600 text-[10px] font-bold">📷</button>
-          </div>
-          <input type="text" id="prod-barcode" placeholder="Auto / EAN" class="w-full min-w-0 mt-1 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-mono">
+          <label class="font-bold text-slate-700 block">Subcategoría <span class="text-[10px] font-normal text-slate-400">(Opc.)</span></label>
+          <input type="text" id="prod-subcategory" list="pos-subcategories-datalist" placeholder="Ej: Remeras, Serums..." class="w-full min-w-0 mt-1 px-3 py-2 bg-sky-50/40 border border-sky-200 rounded-xl">
+          <datalist id="pos-subcategories-datalist"></datalist>
         </div>
+      </div>
+      <div>
+        <div class="flex items-center justify-between">
+          <label class="font-bold text-slate-700 block">Código de Barras / SKU</label>
+          <button type="button" onclick="scanBarcodeForProductField()" class="text-purple-600 text-[10px] font-bold">📷 Escanear</button>
+        </div>
+        <input type="text" id="prod-barcode" placeholder="Auto / EAN" class="w-full min-w-0 mt-1 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-mono">
       </div>
       <div class="grid grid-cols-2 gap-2">
         <div>
@@ -1735,19 +1758,16 @@
         <div id="prod-variants-container" class="space-y-1.5"></div>
       </div>
 
-      <!-- Precio Mayorista Claro (Visible directamente) -->
+      <!-- Precio Mayorista Multi-Escala (Múltiples opciones de cantidades y precios) -->
       <div class="p-3 bg-amber-50/80 rounded-2xl border border-amber-200 space-y-2">
-        <span class="font-extrabold text-amber-950 block text-[11px]">📦 Precio Mayorista (Opcional — se compara claro con el precio normal)</span>
-        <div class="grid grid-cols-2 gap-2">
+        <div class="flex items-center justify-between gap-2">
           <div>
-            <label class="font-bold text-slate-700 block text-[10px]">Cant. Mín. Mayorista</label>
-            <input type="number" id="prod-wholesale-min" placeholder="Ej: 3 (0=No)" min="0" class="w-full mt-1 px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl font-bold">
+            <span class="font-extrabold text-amber-950 block text-[11px]">📦 Venta Mayorista por Escalas (Opcional)</span>
+            <span class="text-[10px] text-amber-800">Agrega una o más opciones de cantidad y precio (ej: 3+ u., 6+ u., 12+ u.)</span>
           </div>
-          <div>
-            <label class="font-bold text-slate-700 block text-[10px]">Precio Unit. Mayorista</label>
-            <input type="number" id="prod-wholesale-price" placeholder="Ej: 10500" min="0" step="any" class="w-full mt-1 px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl font-bold text-amber-950">
-          </div>
+          <button type="button" onclick="addProductWholesaleTierRow()" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-lg text-[10px] shrink-0">+ Escala</button>
         </div>
+        <div id="prod-wholesale-tiers-container" class="space-y-1.5"></div>
       </div>
 
       <!-- Opciones Avanzadas Desplegables: Galería Extra -->
@@ -2173,18 +2193,22 @@
     </div>
   </div>
 
-  <!-- MODAL: GESTOR DE CATEGORÍAS PRO -->
-  <div id="modal-categories" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden no-print">
-    <div class="bg-white w-full max-w-sm rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-purple-100">
-      <div class="flex items-center justify-between border-b border-purple-100 pb-2.5">
+  <!-- MODAL: GESTOR DE CATEGORÍAS Y SUBCATEGORÍAS -->
+  <div id="modal-categories" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden no-print" onclick="if(event.target===this) closeCategoriesModal()">
+    <div class="bg-white w-full max-w-md rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-purple-100 max-h-[90vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-purple-100 pb-2.5 shrink-0">
         <div>
-          <h3 class="font-bold text-sm text-slate-900 font-serif">🏷️ Gestor de Categorías</h3>
-          <p class="text-[10px] text-slate-500">Renombra o fusiona categorías en todos tus productos a la vez</p>
+          <h3 class="font-bold text-sm text-slate-900 font-serif">🏷️ Categorías y Subcategorías</h3>
+          <p class="text-[10px] text-slate-500">Crea, edita y organiza categorías y sus subcategorías para tu catálogo y tienda</p>
         </div>
         <button onclick="closeCategoriesModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
-      <div id="categories-manager-list" class="space-y-2 max-h-72 overflow-y-auto"></div>
-      <button type="button" onclick="closeCategoriesModal()" class="w-full py-2.5 bg-slate-900 text-white font-bold rounded-2xl">Listo</button>
+      <div class="flex gap-1.5 shrink-0">
+        <input type="text" id="new-category-name" placeholder="Nueva categoría (ej: Indumentaria)" class="flex-1 min-w-0 px-3 py-2 bg-purple-50/50 border border-purple-200 rounded-xl font-bold text-xs" onkeydown="if(event.key==='Enter'){event.preventDefault();createNewCategoryAction();}">
+        <button type="button" onclick="createNewCategoryAction()" class="px-3 py-2 vf-brand-grad text-white font-extrabold rounded-xl shrink-0">+ Crear</button>
+      </div>
+      <div id="categories-manager-list" class="space-y-2.5 overflow-y-auto flex-1 pr-0.5"></div>
+      <button type="button" onclick="closeCategoriesModal()" class="w-full py-2.5 bg-slate-900 text-white font-bold rounded-2xl shrink-0">Listo</button>
     </div>
   </div>
 
@@ -3467,9 +3491,18 @@
 
     function getPosItemUnitPrice(item) {
       const base = Number(item.basePrice ?? item.unitPrice ?? 0);
+      const qty = Number(item.quantity || 0);
+      const tiers = Array.isArray(item.wholesaleTiers) ? item.wholesaleTiers : [];
+      let matched = null;
+      for (const t of tiers) {
+        if (Number(t.min_qty) > 0 && Number(t.price) > 0 && Number(t.price) < base && qty >= Number(t.min_qty)) {
+          matched = t;
+        }
+      }
+      if (matched) return Number(matched.price);
       const wMin = Number(item.wholesaleMin || 0);
       const wPrice = Number(item.wholesalePrice || 0);
-      if (wMin > 0 && wPrice > 0 && wPrice < base && Number(item.quantity || 0) >= wMin) return wPrice;
+      if (wMin > 0 && wPrice > 0 && wPrice < base && qty >= wMin) return wPrice;
       return base;
     }
 
@@ -3489,6 +3522,7 @@
           basePrice: baseP,
           wholesaleMin: Number(prod.wholesale_min_qty || 0),
           wholesalePrice: Number(prod.wholesale_price || 0),
+          wholesaleTiers: parseProductWholesaleTiers(prod),
           unitPrice: baseP,
           unitCost: Number(prod.cost_price) || 0,
           quantity: 1
@@ -5682,27 +5716,92 @@
       renderCatalogList();
     }
 
+    function getMergedCategoryTree() {
+      let saved = [];
+      try {
+        saved = JSON.parse(state.profile?.categories_json || '[]');
+        if (!Array.isArray(saved)) saved = [];
+      } catch { saved = []; }
+      const map = new Map();
+      saved.forEach(item => {
+        const name = String(item?.name || '').trim();
+        if (!name) return;
+        const key = name.toLowerCase();
+        const subs = Array.isArray(item.subcategories) ? item.subcategories.map(s => String(s || '').trim()).filter(Boolean) : [];
+        if (!map.has(key)) map.set(key, { name, subcategories: [...new Set(subs)], count: 0, stock: 0 });
+      });
+      (state.products || []).forEach(p => {
+        const c = (p.category || 'General').trim() || 'General';
+        const sub = (p.subcategory || '').trim();
+        const key = c.toLowerCase();
+        if (!map.has(key)) map.set(key, { name: c, subcategories: [], count: 0, stock: 0 });
+        const entry = map.get(key);
+        entry.count += 1;
+        entry.stock += Number(p.stock || 0);
+        if (sub && !entry.subcategories.some(x => x.toLowerCase() === sub.toLowerCase())) {
+          entry.subcategories.push(sub);
+        }
+      });
+      return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    async function persistCategoryTree(tree) {
+      const payload = tree.map(c => ({ name: c.name, subcategories: c.subcategories || [] }));
+      const res = await api('/api/categories/save', {
+        method: 'POST',
+        body: JSON.stringify({ categories: payload })
+      });
+      state.profile.categories_json = res.categories_json || JSON.stringify(payload);
+      syncProductSubcategoryDatalist();
+      renderCatalogList();
+    }
+
+    function syncProductSubcategoryDatalist() {
+      const tree = getMergedCategoryTree();
+      const catDl = document.getElementById('pos-categories-datalist');
+      if (catDl) {
+        catDl.innerHTML = tree.map(c => `<option value="${esc(c.name)}"></option>`).join('');
+      }
+      const curCat = (document.getElementById('prod-category')?.value || '').trim().toLowerCase();
+      const matched = tree.find(c => c.name.toLowerCase() === curCat);
+      const subDl = document.getElementById('pos-subcategories-datalist');
+      if (subDl) {
+        const subs = matched ? matched.subcategories : [];
+        subDl.innerHTML = subs.map(s => `<option value="${esc(s)}"></option>`).join('');
+      }
+    }
+
     function openCategoriesModal() {
       const box = document.getElementById('categories-manager-list');
-      const map = new Map();
-      state.products.forEach(p => {
-        const c = (p.category || 'General').trim() || 'General';
-        const cur = map.get(c) || { count: 0, stock: 0 };
-        cur.count += 1;
-        cur.stock += Number(p.stock || 0);
-        map.set(c, cur);
-      });
-      const entries = [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-      if (!entries.length) {
-        box.innerHTML = '<p class="text-center text-slate-400 py-4">Aún no tienes categorías creadas.</p>';
+      const tree = getMergedCategoryTree();
+      if (!tree.length) {
+        box.innerHTML = '<p class="text-center text-slate-400 py-4">Aún no tienes categorías creadas. Crea la primera arriba.</p>';
       } else {
-        box.innerHTML = entries.map(([cat, info]) => `
-          <div class="p-2.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
-            <div class="min-w-0">
-              <p class="font-extrabold text-slate-900 truncate">${esc(cat)}</p>
-              <p class="text-[10px] text-slate-500">${info.count} prod. · ${info.stock} unid. en stock</p>
+        box.innerHTML = tree.map((cat, idx) => `
+          <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="font-extrabold text-slate-900 truncate">${esc(cat.name)}</p>
+                <p class="text-[10px] text-slate-500">${cat.count} prod. · ${cat.stock} unid. en stock</p>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="renameCategoryAction('${esc(cat.name)}')" class="px-2 py-1 bg-purple-100 hover:bg-purple-200 text-purple-900 font-bold rounded-lg text-[10px]" title="Renombrar">✏️</button>
+                <button type="button" onclick="deleteCategoryAction('${esc(cat.name)}')" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold rounded-lg text-[10px]" title="Quitar de la lista">🗑️</button>
+              </div>
             </div>
-            <button type="button" onclick="renameCategoryAction('${esc(cat)}')" class="px-2.5 py-1.5 bg-purple-100 hover:bg-purple-200 text-purple-900 font-bold rounded-xl text-[10px] shrink-0">✏️ Renombrar</button>
+            <div class="flex flex-wrap gap-1 items-center">
+              ${cat.subcategories.length ? cat.subcategories.map(sub => `
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 font-bold text-[10px]">
+                  <span>${esc(sub)}</span>
+                  <button type="button" onclick="renameSubcategoryAction('${esc(cat.name)}','${esc(sub)}')" class="text-sky-700 hover:text-slate-900" title="Renombrar">✎</button>
+                  <button type="button" onclick="deleteSubcategoryAction('${esc(cat.name)}','${esc(sub)}')" class="text-rose-600 hover:text-rose-800 font-black" title="Quitar">×</button>
+                </span>
+              `).join('') : '<span class="text-[10px] text-slate-400 italic">Sin subcategorías (opcional)</span>'}
+            </div>
+            <div class="flex gap-1 pt-0.5">
+              <input type="text" id="new-subcat-inp-${idx}" placeholder="+ Subcategoría para ${esc(cat.name)}" class="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-sky-200 rounded-xl text-[11px]" onkeydown="if(event.key==='Enter'){event.preventDefault();addSubcategoryAction('${esc(cat.name)}', ${idx});}">
+              <button type="button" onclick="addSubcategoryAction('${esc(cat.name)}', ${idx})" class="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-xl text-[10px] shrink-0">+ Sub</button>
+            </div>
           </div>
         `).join('');
       }
@@ -5714,6 +5813,85 @@
       document.getElementById('modal-categories').classList.add('hidden');
     }
 
+    async function createNewCategoryAction() {
+      const inp = document.getElementById('new-category-name');
+      const name = (inp?.value || '').trim();
+      if (!name) return;
+      const tree = getMergedCategoryTree();
+      if (tree.some(c => c.name.toLowerCase() === name.toLowerCase())) {
+        showQuickToast('Esa categoría ya existe', '🏷️');
+        return;
+      }
+      tree.push({ name, subcategories: [] });
+      try {
+        await persistCategoryTree(tree);
+        if (inp) inp.value = '';
+        openCategoriesModal();
+        showQuickToast(`Categoría "${name}" creada`, '✅');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function addSubcategoryAction(catName, idx) {
+      const inp = document.getElementById(`new-subcat-inp-${idx}`);
+      const subName = (inp?.value || '').trim();
+      if (!subName) return;
+      const tree = getMergedCategoryTree();
+      const target = tree.find(c => c.name.toLowerCase() === catName.toLowerCase());
+      if (!target) return;
+      if (target.subcategories.some(s => s.toLowerCase() === subName.toLowerCase())) {
+        showQuickToast('Esa subcategoría ya existe', '🏷️');
+        return;
+      }
+      target.subcategories.push(subName);
+      try {
+        await persistCategoryTree(tree);
+        openCategoriesModal();
+        showQuickToast(`Subcategoría "${subName}" agregada en ${catName}`, '✅');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function deleteCategoryAction(catName) {
+      const tree = getMergedCategoryTree();
+      const target = tree.find(c => c.name.toLowerCase() === catName.toLowerCase());
+      if (target && target.count > 0) {
+        if (!confirm(`"${catName}" tiene ${target.count} producto(s). ¿Quitarla de la lista predefinida? (Los productos existentes no se borran)`)) return;
+      }
+      const next = tree.filter(c => c.name.toLowerCase() !== catName.toLowerCase());
+      try {
+        await persistCategoryTree(next);
+        openCategoriesModal();
+        showQuickToast(`Categoría "${catName}" quitada`, '🗑️');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function deleteSubcategoryAction(catName, subName) {
+      const tree = getMergedCategoryTree();
+      const target = tree.find(c => c.name.toLowerCase() === catName.toLowerCase());
+      if (!target) return;
+      target.subcategories = target.subcategories.filter(s => s.toLowerCase() !== subName.toLowerCase());
+      try {
+        await persistCategoryTree(tree);
+        openCategoriesModal();
+        showQuickToast(`Subcategoría "${subName}" quitada`, '🗑️');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function renameSubcategoryAction(catName, oldSub) {
+      const newSub = prompt(`Renombrar subcategoría "${oldSub}" dentro de "${catName}" a:`, oldSub);
+      if (!newSub || !newSub.trim() || newSub.trim() === oldSub) return;
+      try {
+        const res = await api('/api/categories/rename', {
+          method: 'POST',
+          body: JSON.stringify({ parent_category: catName, old_name: oldSub, new_name: newSub.trim() })
+        });
+        state.products = res.products || state.products;
+        if (res.categories_json) state.profile.categories_json = res.categories_json;
+        renderCatalogList();
+        openCategoriesModal();
+        showQuickToast(`Subcategoría actualizada (${res.updated_count} productos)`, '🏷️');
+      } catch (err) { alert(err.message); }
+    }
+
     async function renameCategoryAction(oldName) {
       const newName = prompt(`Renombrar o fusionar la categoría "${oldName}" a:`, oldName);
       if (!newName || !newName.trim() || newName.trim() === oldName) return;
@@ -5723,6 +5901,7 @@
           body: JSON.stringify({ old_name: oldName, new_name: newName.trim() })
         });
         state.products = res.products || state.products;
+        if (res.categories_json) state.profile.categories_json = res.categories_json;
         state.categoryFilter = 'ALL';
         renderCatalogList();
         openCategoriesModal();
@@ -5790,9 +5969,13 @@
                 ${thumb}
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap"><p class="font-bold text-slate-800 truncate">${esc(p.name)}</p>${badge}${wlPill}</div>
-                  <p class="text-[10px] text-slate-400 truncate">${esc(p.category || 'General')} ${p.barcode ? '• ' + esc(p.barcode) : ''}</p>
+                  <p class="text-[10px] text-slate-400 truncate">${esc(p.category || 'General')}${p.subcategory ? ' › ' + esc(p.subcategory) : ''} ${p.barcode ? '• ' + esc(p.barcode) : ''}</p>
                   ${vars.length ? `<p class="text-[10px] text-purple-700 font-semibold truncate">Variantes: ${vars.map(v => `${esc(v.name)} (${Number(v.stock)})`).join(', ')}</p>` : ''}
-                  ${Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < price ? `<p class="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-1.5 py-0.5 mt-0.5 inline-block">📦 Mayorista${Number(p.wholesale_min_qty) > 0 ? ' ' + Number(p.wholesale_min_qty) + '+ u.' : ''}: ${esc(formatCurrency(p.wholesale_price))}${!isStaff ? ' (gan. +' + esc(formatCurrency(Number(p.wholesale_price) - cost)) + ')' : ''}</p>` : ''}
+                  ${(() => {
+                    const wt = parseProductWholesaleTiers(p).filter(t => t.price > 0 && t.price < price);
+                    if (!wt.length) return '';
+                    return `<p class="text-[10px] font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-1.5 py-0.5 mt-0.5 inline-block">📦 Mayorista: ${wt.map(t => `${t.min_qty}+ u. ${esc(formatCurrency(t.price))}`).join(' · ')}</p>`;
+                  })()}
                   ${!isStaff ? `<p class="text-[10px] mt-0.5 text-slate-500">Costo: <strong>${esc(formatCurrency(cost))}</strong> • Ganancia: <strong class="text-emerald-700">+${esc(formatCurrency(profit))}</strong></p>` : ''}
                 </div>
               </div>
@@ -6108,24 +6291,81 @@
       prodImageDataUrl = '';
       prodGalleryDraft = [];
       productVariantsDraft = [];
+      productWholesaleTiersDraft = [];
       document.getElementById('prod-modal-title').innerText = 'Añadir Producto';
       document.getElementById('prod-name').value = '';
       if (document.getElementById('prod-description')) document.getElementById('prod-description').value = '';
       document.getElementById('prod-cost').value = '';
       document.getElementById('prod-price').value = '';
       if (document.getElementById('prod-compare-price')) document.getElementById('prod-compare-price').value = '';
-      if (document.getElementById('prod-wholesale-min')) document.getElementById('prod-wholesale-min').value = '';
-      if (document.getElementById('prod-wholesale-price')) document.getElementById('prod-wholesale-price').value = '';
       document.getElementById('prod-category').value = '';
+      if (document.getElementById('prod-subcategory')) document.getElementById('prod-subcategory').value = '';
+      syncProductSubcategoryDatalist();
       document.getElementById('prod-stock').value = '10';
       document.getElementById('prod-min-stock').value = '3';
       document.getElementById('prod-barcode').value = '779' + Math.floor(10000 + Math.random() * 89999);
       syncProductImagePreview();
       renderGalleryDraft();
       renderProductVariantsDraft();
+      renderProductWholesaleTiersDraft();
       updateProductProfitPreview();
       document.getElementById('modal-product-form').classList.remove('hidden');
       lucide.createIcons();
+    }
+
+    let productWholesaleTiersDraft = [];
+
+    function parseProductWholesaleTiers(p) {
+      let arr = [];
+      try {
+        arr = typeof p?.wholesale_tiers_json === 'string' ? JSON.parse(p.wholesale_tiers_json || '[]') : (Array.isArray(p?.wholesale_tiers) ? p.wholesale_tiers : []);
+        if (!Array.isArray(arr)) arr = [];
+      } catch { arr = []; }
+      arr = arr.map(t => ({ min_qty: Math.max(0, parseInt(t.min_qty) || 0), price: Math.max(0, parseFloat(t.price) || 0) }))
+        .filter(t => t.min_qty >= 1 && t.price > 0)
+        .sort((a, b) => a.min_qty - b.min_qty);
+      if (!arr.length && Number(p?.wholesale_min_qty) >= 1 && Number(p?.wholesale_price) > 0) {
+        arr.push({ min_qty: Number(p.wholesale_min_qty), price: Number(p.wholesale_price) });
+      }
+      return arr;
+    }
+
+    function addProductWholesaleTierRow(minQty = '', price = '') {
+      const nextMin = minQty || (productWholesaleTiersDraft.length ? (Number(productWholesaleTiersDraft[productWholesaleTiersDraft.length - 1].min_qty) || 3) * 2 : 3);
+      productWholesaleTiersDraft.push({ min_qty: nextMin, price });
+      renderProductWholesaleTiersDraft();
+    }
+
+    function removeProductWholesaleTierRow(idx) {
+      productWholesaleTiersDraft.splice(idx, 1);
+      renderProductWholesaleTiersDraft();
+    }
+
+    function updateWholesaleTierDraftField(idx, field, val) {
+      if (!productWholesaleTiersDraft[idx]) return;
+      productWholesaleTiersDraft[idx][field] = val;
+    }
+
+    function renderProductWholesaleTiersDraft() {
+      const box = document.getElementById('prod-wholesale-tiers-container');
+      if (!box) return;
+      if (!productWholesaleTiersDraft.length) {
+        box.innerHTML = '<p class="text-[10px] text-amber-800/80 italic">Sin escalas mayoristas. Toca "+ Escala" para agregar precios por cantidad (ej: 3+, 6+, 12+).</p>';
+        return;
+      }
+      box.innerHTML = productWholesaleTiersDraft.map((t, idx) => `
+        <div class="grid grid-cols-12 gap-1.5 items-center">
+          <div class="col-span-5">
+            <input type="number" min="1" value="${esc(t.min_qty)}" oninput="updateWholesaleTierDraftField(${idx},'min_qty',this.value)" placeholder="Desde unid. (ej: 3)" class="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl font-bold text-xs">
+          </div>
+          <div class="col-span-5">
+            <input type="number" min="0" step="any" value="${esc(t.price)}" oninput="updateWholesaleTierDraftField(${idx},'price',this.value)" placeholder="Precio unit. $" class="w-full px-2.5 py-1.5 bg-white border border-amber-300 rounded-xl font-bold text-amber-950 text-xs">
+          </div>
+          <div class="col-span-2 text-right">
+            <button type="button" onclick="removeProductWholesaleTierRow(${idx})" class="px-2 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 font-black rounded-xl text-xs">×</button>
+          </div>
+        </div>
+      `).join('');
     }
 
     function openEditProductModal(id) {
@@ -6135,21 +6375,23 @@
       prodImageDataUrl = p.image_url || '';
       try { prodGalleryDraft = JSON.parse(p.gallery_json || '[]'); if (!Array.isArray(prodGalleryDraft)) prodGalleryDraft = []; } catch (e) { prodGalleryDraft = []; }
       productVariantsDraft = parseProductVariants(p).map(v => ({ name: v.name, stock: Number(v.stock) || 0 }));
+      productWholesaleTiersDraft = parseProductWholesaleTiers(p);
       document.getElementById('prod-modal-title').innerText = 'Editar Producto';
       document.getElementById('prod-name').value = p.name || '';
       if (document.getElementById('prod-description')) document.getElementById('prod-description').value = p.description || '';
       document.getElementById('prod-cost').value = p.cost_price || 0;
       document.getElementById('prod-price').value = p.price || 0;
       if (document.getElementById('prod-compare-price')) document.getElementById('prod-compare-price').value = p.compare_price || '';
-      if (document.getElementById('prod-wholesale-min')) document.getElementById('prod-wholesale-min').value = p.wholesale_min_qty || '';
-      if (document.getElementById('prod-wholesale-price')) document.getElementById('prod-wholesale-price').value = p.wholesale_price || '';
       document.getElementById('prod-category').value = p.category || '';
+      if (document.getElementById('prod-subcategory')) document.getElementById('prod-subcategory').value = p.subcategory || '';
+      syncProductSubcategoryDatalist();
       document.getElementById('prod-stock').value = p.stock ?? 0;
       document.getElementById('prod-min-stock').value = p.min_stock ?? 3;
       document.getElementById('prod-barcode').value = p.barcode || '';
       syncProductImagePreview();
       renderGalleryDraft();
       renderProductVariantsDraft();
+      renderProductWholesaleTiersDraft();
       updateProductProfitPreview();
       document.getElementById('modal-product-form').classList.remove('hidden');
       lucide.createIcons();
@@ -6180,13 +6422,20 @@
         .map(v => ({ name: String(v.name || '').trim(), stock: Math.max(0, parseInt(v.stock) || 0) }))
         .filter(v => v.name.length > 0);
 
+      const cleanTiers = productWholesaleTiersDraft
+        .map(t => ({ min_qty: Math.max(0, parseInt(t.min_qty) || 0), price: Math.max(0, parseFloat(t.price) || 0) }))
+        .filter(t => t.min_qty >= 1 && t.price > 0)
+        .sort((a, b) => a.min_qty - b.min_qty);
+
       const payload = {
         name, price, cost_price,
         description: document.getElementById('prod-description')?.value.trim() || '',
         compare_price: parseFloat(document.getElementById('prod-compare-price')?.value) || 0,
-        wholesale_min_qty: parseInt(document.getElementById('prod-wholesale-min')?.value) || 0,
-        wholesale_price: parseFloat(document.getElementById('prod-wholesale-price')?.value) || 0,
+        wholesale_tiers: cleanTiers,
+        wholesale_min_qty: cleanTiers.length ? cleanTiers[0].min_qty : 0,
+        wholesale_price: cleanTiers.length ? cleanTiers[0].price : 0,
         category: document.getElementById('prod-category').value.trim() || 'General',
+        subcategory: document.getElementById('prod-subcategory')?.value.trim() || '',
         stock: parseInt(document.getElementById('prod-stock').value) || 0,
         min_stock: parseInt(document.getElementById('prod-min-stock').value) || 3,
         barcode: document.getElementById('prod-barcode').value.trim(),
@@ -6676,6 +6925,7 @@
       if (document.getElementById('setting-bank-alias')) document.getElementById('setting-bank-alias').value = state.profile.bank_alias || '';
       if (document.getElementById('setting-bank-holder')) document.getElementById('setting-bank-holder').value = state.profile.bank_holder || '';
       if (document.getElementById('setting-transfer-disc')) document.getElementById('setting-transfer-disc').value = state.profile.transfer_discount_pct || 0;
+      if (document.getElementById('setting-cash-on-delivery')) document.getElementById('setting-cash-on-delivery').checked = state.profile.cash_on_delivery !== 0 && state.profile.cash_on_delivery !== false;
       if (document.getElementById('setting-auto-promo-type')) document.getElementById('setting-auto-promo-type').value = state.profile.auto_promo_type || 'none';
       if (document.getElementById('setting-auto-promo-pct')) document.getElementById('setting-auto-promo-pct').value = state.profile.auto_promo_pct || 0;
       if (document.getElementById('setting-wholesale-cart-min')) document.getElementById('setting-wholesale-cart-min').value = state.profile.wholesale_cart_min_qty || 0;
@@ -6696,6 +6946,7 @@
       if (document.getElementById('setting-tax-label')) document.getElementById('setting-tax-label').value = state.profile.tax_label || '';
       if (document.getElementById('setting-tax-rate')) document.getElementById('setting-tax-rate').value = state.profile.tax_rate || 0;
       if (document.getElementById('setting-allow-pickup')) document.getElementById('setting-allow-pickup').checked = state.profile.allow_pickup !== 0 && state.profile.allow_pickup !== false;
+      if (document.getElementById('setting-auto-correo-shipping')) document.getElementById('setting-auto-correo-shipping').checked = state.profile.auto_correo_shipping !== 0 && state.profile.auto_correo_shipping !== false;
 
       selectStoreEmoji(state.profile.store_icon || '🛍️');
       applyReceiptTheme(state.profile.receipt_theme || 'coquette', false);
@@ -6894,6 +7145,7 @@
             bank_alias: document.getElementById('setting-bank-alias')?.value.trim() || '',
             bank_holder: document.getElementById('setting-bank-holder')?.value.trim() || '',
             transfer_discount_pct: parseFloat(document.getElementById('setting-transfer-disc')?.value) || 0,
+            cash_on_delivery: document.getElementById('setting-cash-on-delivery')?.checked ? 1 : 0,
             auto_promo_type: document.getElementById('setting-auto-promo-type')?.value || 'none',
             auto_promo_pct: parseFloat(document.getElementById('setting-auto-promo-pct')?.value) || 0,
             wholesale_cart_min_qty: parseInt(document.getElementById('setting-wholesale-cart-min')?.value) || 0,
@@ -6911,6 +7163,7 @@
             tax_label: document.getElementById('setting-tax-label')?.value.trim() || '',
             tax_rate: parseFloat(document.getElementById('setting-tax-rate')?.value) || 0,
             allow_pickup: document.getElementById('setting-allow-pickup')?.checked ? 1 : 0,
+            auto_correo_shipping: document.getElementById('setting-auto-correo-shipping')?.checked ? 1 : 0,
             next_folio_number: parseInt(document.getElementById('setting-folio').value) || 1001,
             receipt_footer_message: document.getElementById('setting-footer').value.trim()
           })

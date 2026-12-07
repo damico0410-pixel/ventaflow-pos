@@ -806,6 +806,7 @@ def init_db():
             compare_price REAL DEFAULT 0,
             cost_price REAL DEFAULT 0,
             category TEXT DEFAULT 'General',
+            subcategory TEXT DEFAULT '',
             stock INTEGER DEFAULT 10,
             min_stock INTEGER DEFAULT 3,
             barcode TEXT DEFAULT '',
@@ -814,6 +815,7 @@ def init_db():
             gallery_json TEXT DEFAULT '[]',
             wholesale_min_qty INTEGER DEFAULT 0,
             wholesale_price REAL DEFAULT 0,
+            wholesale_tiers_json TEXT DEFAULT '[]',
             variants_json TEXT DEFAULT '[]',
             created_at TEXT NOT NULL,
             FOREIGN KEY (user_id) REFERENCES users(id)
@@ -936,8 +938,12 @@ def init_db():
         "ALTER TABLE products ADD COLUMN gallery_json TEXT DEFAULT '[]'",
         "ALTER TABLE products ADD COLUMN wholesale_min_qty INTEGER DEFAULT 0",
         "ALTER TABLE products ADD COLUMN wholesale_price REAL DEFAULT 0",
+        "ALTER TABLE products ADD COLUMN wholesale_tiers_json TEXT DEFAULT '[]'",
         "ALTER TABLE products ADD COLUMN image_url TEXT DEFAULT ''",
         "ALTER TABLE products ADD COLUMN variants_json TEXT DEFAULT '[]'",
+        "ALTER TABLE products ADD COLUMN subcategory TEXT DEFAULT ''",
+        "ALTER TABLE store_profiles ADD COLUMN categories_json TEXT DEFAULT '[]'",
+        "ALTER TABLE store_profiles ADD COLUMN auto_correo_shipping INTEGER DEFAULT 1",
         "ALTER TABLE customers ADD COLUMN postal_code TEXT DEFAULT ''",
         "ALTER TABLE customers ADD COLUMN email TEXT DEFAULT ''",
         "ALTER TABLE customers ADD COLUMN city TEXT DEFAULT ''",
@@ -1209,6 +1215,148 @@ def extract_ar_cp_number(cp_str: str) -> int:
     return int(m.group(1)) if m else 0
 
 
+_CA_RATE_CACHE = {}
+
+CA_AUTO_TARIFFS = {
+    'local':     {'delivery': 6850.0,  'branch': 4950.0, 'label': 'Zona Local / AMBA',          'days': '1 a 3 días hábiles'},
+    'regional':  {'delivery': 8450.0,  'branch': 6250.0, 'label': 'Zona Regional Centro/Cuyo',  'days': '2 a 4 días hábiles'},
+    'national':  {'delivery': 9850.0,  'branch': 7450.0, 'label': 'Envío Nacional Interior',    'days': '3 a 6 días hábiles'},
+    'patagonia': {'delivery': 11400.0, 'branch': 8900.0, 'label': 'Zona Patagonia / Sur',       'days': '4 a 7 días hábiles'},
+}
+
+
+def classify_ar_shipping_zone(profile_row, dest_province: str = '', dest_cp: str = '') -> str:
+    keys = profile_row.keys() if profile_row else []
+    cp_num = extract_ar_cp_number(dest_cp)
+    orig_cp_num = extract_ar_cp_number(profile_row['origin_postal_code'] or '') if ('origin_postal_code' in keys) else 0
+    prov_norm = slugify(dest_province).replace('-', ' ') if dest_province else ''
+    orig_norm = slugify(profile_row['origin_province'] or '').replace('-', ' ') if ('origin_province' in keys and (profile_row['origin_province'] or '')) else ''
+
+    caba_gba = {'caba', 'capital federal', 'ciudad autonoma de buenos aires', 'amba', 'gba'}
+    patagonia_set = {'neuquen', 'rio negro', 'chubut', 'santa cruz', 'tierra del fuego', 'patagonia', 'ushuaia', 'bariloche'}
+    regional_set = caba_gba | {'buenos aires', 'cordoba', 'santa fe', 'entre rios', 'la pampa', 'mendoza', 'san luis'}
+
+    if cp_num >= 1000:
+        if 8000 <= cp_num <= 9499:
+            return 'patagonia'
+        if orig_cp_num and abs(cp_num - orig_cp_num) < 200:
+            return 'local'
+        if 1000 <= cp_num <= 1999:
+            if not orig_cp_num or 1000 <= orig_cp_num <= 1999 or not orig_norm or orig_norm in (caba_gba | {'buenos aires'}):
+                return 'local'
+            return 'regional'
+        if (2000 <= cp_num <= 3599) or (5000 <= cp_num <= 5999) or (6300 <= cp_num <= 6399) or (7000 <= cp_num <= 7999):
+            return 'regional'
+        return 'national'
+
+    if not prov_norm:
+        return 'national'
+    if prov_norm in patagonia_set:
+        return 'patagonia'
+    if orig_norm and (prov_norm == orig_norm or (prov_norm in caba_gba and orig_norm in (caba_gba | {'buenos aires'}))):
+        return 'local'
+    if not orig_norm and prov_norm in caba_gba:
+        return 'local'
+    if prov_norm in regional_set:
+        return 'regional'
+    return 'national'
+
+
+def fetch_micorreo_live_rate(profile_row, conn, delivery_method: str, dest_cp: str):
+    keys = profile_row.keys() if profile_row else []
+    ca_u = (profile_row['ca_api_user'] or '').strip() if 'ca_api_user' in keys else ''
+    ca_p = decrypt_secret(profile_row['ca_api_pass'], conn) if ('ca_api_pass' in keys and profile_row['ca_api_pass']) else ''
+    ca_agr = (profile_row['ca_agreement'] or '').strip() if 'ca_agreement' in keys else ''
+    orig_cp = str(extract_ar_cp_number(profile_row['origin_postal_code'] or '') or '') if 'origin_postal_code' in keys else ''
+    d_cp = str(extract_ar_cp_number(dest_cp) or '')
+    if not (ca_u and ca_p and ca_agr and orig_cp and d_cp):
+        return None
+    dtype = 'S' if delivery_method == 'branch' else 'D'
+    ckey = f"{ca_u}:{orig_cp}:{d_cp}:{dtype}"
+    now_t = time.time()
+    cached = _CA_RATE_CACHE.get(ckey)
+    if cached and (now_t - cached['at']) < 900:
+        return cached['rate']
+    try:
+        cred_b64 = base64.b64encode(f"{ca_u}:{ca_p}".encode('utf-8')).decode('ascii')
+        t_req = urllib.request.Request(
+            'https://api.correoargentino.com.ar/micorreo/v1/token',
+            data=b'',
+            headers={'Authorization': f'Basic {cred_b64}', 'User-Agent': 'VentaFlow-Logistics/14.0'},
+            method='POST'
+        )
+        with urllib.request.urlopen(t_req, timeout=8) as t_rs:
+            jwt_tok = json.loads(t_rs.read().decode('utf-8')).get('token', '')
+        if not jwt_tok:
+            return None
+        payload = json.dumps({
+            'customerId': ca_agr,
+            'postalCodeOrigin': orig_cp,
+            'postalCodeDestination': d_cp,
+            'deliveredType': dtype,
+            'dimensions': {'weight': 500, 'height': 10, 'width': 20, 'length': 25}
+        }).encode('utf-8')
+        r_req = urllib.request.Request(
+            'https://api.correoargentino.com.ar/micorreo/v1/rates',
+            data=payload,
+            headers={'Authorization': f'Bearer {jwt_tok}', 'Content-Type': 'application/json', 'User-Agent': 'VentaFlow-Logistics/14.0'},
+            method='POST'
+        )
+        with urllib.request.urlopen(r_req, timeout=8) as r_rs:
+            rdata = json.loads(r_rs.read().decode('utf-8'))
+        rates = rdata.get('rates') if isinstance(rdata, dict) else []
+        if rates and isinstance(rates, list):
+            best = min(rates, key=lambda x: float(x.get('price') or 999999999))
+            price_v = round(float(best.get('price') or 0), 2)
+            if price_v > 0:
+                res_obj = {
+                    'cost': price_v,
+                    'service_label': f"Correo Argentino {best.get('productName') or ('Sucursal' if dtype == 'S' else 'a Domicilio')}",
+                    'estimated_days': f"{best.get('deliveryTimeMin') or 2} a {best.get('deliveryTimeMax') or 5} días hábiles",
+                    'source': 'micorreo_live'
+                }
+                _CA_RATE_CACHE[ckey] = {'at': now_t, 'rate': res_obj}
+                return res_obj
+    except Exception:
+        pass
+    return None
+
+
+def quote_correo_argentino_shipping(profile_row, conn, delivery_method: str, dest_province: str = '', dest_cp: str = '', net_merch: float = 0.0) -> dict:
+    if delivery_method == 'pickup':
+        return {'cost': 0.0, 'free_shipping': True, 'zone_label': 'Retiro en Local', 'service_label': 'Retiro en Punto de Entrega', 'source': 'pickup', 'estimated_days': 'Inmediato'}
+    keys = profile_row.keys() if profile_row else []
+    free_min = max(0.0, float(profile_row['free_shipping_min'] or 0)) if 'free_shipping_min' in keys else 0.0
+    zone = classify_ar_shipping_zone(profile_row, dest_province, dest_cp)
+    zmeta = CA_AUTO_TARIFFS.get(zone, CA_AUTO_TARIFFS['national'])
+    srv_lbl = 'Correo Argentino a Sucursal' if delivery_method == 'branch' else 'Correo Argentino a Domicilio'
+
+    if free_min > 0 and net_merch >= free_min:
+        return {'cost': 0.0, 'free_shipping': True, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'free_shipping_threshold', 'estimated_days': zmeta['days']}
+
+    live_rate = fetch_micorreo_live_rate(profile_row, conn, delivery_method, dest_cp)
+    if live_rate:
+        return {
+            'cost': live_rate['cost'],
+            'free_shipping': False,
+            'zone_label': zmeta['label'],
+            'service_label': live_rate['service_label'],
+            'source': 'micorreo_live',
+            'estimated_days': live_rate['estimated_days']
+        }
+
+    custom_cost = compute_zone_shipping_rate(profile_row, delivery_method, dest_province, dest_cp)
+    if custom_cost > 0:
+        return {'cost': custom_cost, 'free_shipping': False, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'store_zone_rates', 'estimated_days': zmeta['days']}
+
+    auto_ca = True if ('auto_correo_shipping' not in keys or profile_row['auto_correo_shipping'] is None) else bool(profile_row['auto_correo_shipping'])
+    if auto_ca and (extract_ar_cp_number(dest_cp) >= 1000 or (dest_province or '').strip()):
+        auto_cost = zmeta['branch'] if delivery_method == 'branch' else zmeta['delivery']
+        return {'cost': auto_cost, 'free_shipping': False, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'correo_argentino_auto', 'estimated_days': zmeta['days']}
+
+    return {'cost': 0.0, 'free_shipping': True, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'free_default', 'estimated_days': zmeta['days']}
+
+
 def compute_zone_shipping_rate(profile_row, delivery_method: str, dest_province: str = '', dest_cp: str = '') -> float:
     if delivery_method == 'pickup':
         return 0.0
@@ -1258,6 +1406,53 @@ def compute_zone_shipping_rate(profile_row, delivery_method: str, dest_province:
     if reg_r > 0 and prov_norm in regional_set:
         return reg_r
     return flat
+
+
+def sanitize_wholesale_tiers(raw_tiers, fallback_min=0, fallback_price=0.0):
+    by_qty = {}
+    if isinstance(raw_tiers, list):
+        for t in raw_tiers[:12]:
+            if not isinstance(t, dict):
+                continue
+            try:
+                mq = max(0, int(t.get('min_qty') or 0))
+                pr = max(0.0, float(t.get('price') or 0))
+            except Exception:
+                continue
+            if mq >= 1 and pr > 0:
+                if mq not in by_qty or pr < by_qty[mq]:
+                    by_qty[mq] = round(pr, 2)
+    if not by_qty and int(fallback_min or 0) >= 1 and float(fallback_price or 0) > 0:
+        by_qty[int(fallback_min)] = round(float(fallback_price), 2)
+    tiers = [{'min_qty': k, 'price': by_qty[k]} for k in sorted(by_qty.keys())]
+    first_min = tiers[0]['min_qty'] if tiers else max(0, int(fallback_min or 0))
+    first_price = tiers[0]['price'] if tiers else max(0.0, float(fallback_price or 0))
+    return tiers, first_min, first_price
+
+
+def resolve_wholesale_unit_price(prod_row, qty: int, cart_wholesale_unlocked: bool = False):
+    retail = float(prod_row['price'] or 0)
+    keys = prod_row.keys()
+    raw_tj = (prod_row['wholesale_tiers_json'] if 'wholesale_tiers_json' in keys else '[]') or '[]'
+    try:
+        parsed = json.loads(raw_tj)
+        if not isinstance(parsed, list):
+            parsed = []
+    except Exception:
+        parsed = []
+    w_min = int(prod_row['wholesale_min_qty'] or 0) if 'wholesale_min_qty' in keys else 0
+    w_price = float(prod_row['wholesale_price'] or 0) if 'wholesale_price' in keys else 0.0
+    tiers, _, _ = sanitize_wholesale_tiers(parsed, w_min, w_price)
+    valid_tiers = [t for t in tiers if 0 < t['price'] < retail]
+    matched = None
+    for t in valid_tiers:
+        if qty >= t['min_qty']:
+            matched = t
+    if matched:
+        return matched['price'], matched['min_qty'], False
+    if cart_wholesale_unlocked and valid_tiers:
+        return valid_tiers[0]['price'], 0, True
+    return retail, 0, False
 
 
 def find_active_coupon(profile_row, raw_code: str):
@@ -3106,7 +3301,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 products = conn.execute(
-                    'SELECT id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, category, stock, min_stock, image_url, gallery_json, variants_json FROM products WHERE user_id = ? ORDER BY category ASC, name ASC',
+                    'SELECT id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, category, subcategory, stock, min_stock, image_url, gallery_json, variants_json FROM products WHERE user_id = ? ORDER BY category ASC, name ASC',
                     (owner['id'],)
                 ).fetchall()
                 pub_prods = []
@@ -3126,8 +3321,16 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         pd['gallery'] = json.loads(pd.get('gallery_json') or '[]')
                     except Exception:
                         pd['gallery'] = []
+                    try:
+                        raw_wt = json.loads(pd.get('wholesale_tiers_json') or '[]')
+                    except Exception:
+                        raw_wt = []
+                    wt_clean, _, _ = sanitize_wholesale_tiers(raw_wt, pd.get('wholesale_min_qty') or 0, pd.get('wholesale_price') or 0)
+                    pd['wholesale_tiers'] = wt_clean
                     del pd['variants_json']
                     del pd['gallery_json']
+                    if 'wholesale_tiers_json' in pd:
+                        del pd['wholesale_tiers_json']
                     pub_prods.append(pd)
 
                 mp_tok = decrypt_secret(profile['mp_access_token'], conn)
@@ -3136,6 +3339,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     has_coupons = any(float(c.get('pct') or 0) > 0 and c.get('active', True) is not False for c in raw_coupons)
                 except Exception:
                     has_coupons = False
+                try:
+                    pub_categories = json.loads(profile['categories_json'] or '[]') if 'categories_json' in profile.keys() else []
+                    if not isinstance(pub_categories, list):
+                        pub_categories = []
+                except Exception:
+                    pub_categories = []
 
                 self.send_json(200, {
                     'store': {
@@ -3171,6 +3380,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'shipping_branch_rate': float(profile['shipping_branch_rate'] or 0),
                         'free_shipping_min': float(profile['free_shipping_min'] or 0),
                         'allow_pickup': bool(profile['allow_pickup']),
+                        'auto_correo_shipping': True if ('auto_correo_shipping' not in profile.keys() or profile['auto_correo_shipping'] is None) else bool(profile['auto_correo_shipping']),
+                        'categories': pub_categories,
                         'mp_enabled': bool(mp_tok)
                     },
                     'products': pub_prods
@@ -3935,19 +4146,26 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 stock_val = max(0, int(body.get('stock') or 0))
                 if variants:
                     stock_val = sum(max(0, int(v.get('stock') or 0)) for v in variants)
+                wt_tiers, wt_first_min, wt_first_price = sanitize_wholesale_tiers(
+                    body.get('wholesale_tiers'),
+                    body.get('wholesale_min_qty') or 0,
+                    body.get('wholesale_price') or 0
+                )
                 conn.execute(
-                    '''INSERT INTO products (id, user_id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, cost_price, category, stock, min_stock, barcode, sku, image_url, gallery_json, variants_json, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    '''INSERT INTO products (id, user_id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, cost_price, category, subcategory, stock, min_stock, barcode, sku, image_url, gallery_json, variants_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                     (
                         pid, user['id'],
                         prod_name,
                         (body.get('description') or '').strip()[:600],
                         max(0.0, float(body.get('price') or 0)),
                         max(0.0, float(body.get('compare_price') or 0)),
-                        max(0, int(body.get('wholesale_min_qty') or 0)),
-                        max(0.0, float(body.get('wholesale_price') or 0)),
+                        wt_first_min,
+                        wt_first_price,
+                        json.dumps(wt_tiers, ensure_ascii=False),
                         max(0.0, float(body.get('cost_price') or 0)),
                         (body.get('category') or 'General').strip()[:60],
+                        (body.get('subcategory') or '').strip()[:60],
                         stock_val,
                         max(0, int(body.get('min_stock') or 3)),
                         (body.get('barcode') or '').strip()[:64],
@@ -3965,6 +4183,39 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == '/api/categories/save':
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn, owner_only=True)
+                if not user:
+                    return
+                raw_cats = body.get('categories') if isinstance(body.get('categories'), list) else []
+                clean_cats = []
+                seen_cats = set()
+                for item in raw_cats[:60]:
+                    if not isinstance(item, dict):
+                        continue
+                    cname = str(item.get('name') or '').strip()[:60]
+                    if not cname or cname.lower() in seen_cats:
+                        continue
+                    seen_cats.add(cname.lower())
+                    raw_subs = item.get('subcategories') if isinstance(item.get('subcategories'), list) else []
+                    clean_subs = []
+                    seen_subs = set()
+                    for s in raw_subs[:40]:
+                        sname = str(s or '').strip()[:60]
+                        if sname and sname.lower() not in seen_subs:
+                            seen_subs.add(sname.lower())
+                            clean_subs.append(sname)
+                    clean_cats.append({'name': cname, 'subcategories': clean_subs})
+                cats_json_str = json.dumps(clean_cats, ensure_ascii=False)
+                conn.execute('UPDATE store_profiles SET categories_json = ? WHERE user_id = ?', (cats_json_str, user['id']))
+                conn.commit()
+                self.send_json(200, {'ok': True, 'categories': clean_cats, 'categories_json': cats_json_str})
+            finally:
+                conn.close()
+            return
+
         if path == '/api/categories/rename':
             conn = get_db()
             try:
@@ -3973,16 +4224,57 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
                 old_cat = (body.get('old_name') or '').strip()[:60]
                 new_cat = (body.get('new_name') or '').strip()[:60]
+                parent_cat = (body.get('parent_category') or '').strip()[:60]
                 if not old_cat or not new_cat:
-                    self.send_json(400, {'error': 'Ingresa el nombre actual y el nuevo nombre de la categoría.'})
+                    self.send_json(400, {'error': 'Ingresa el nombre actual y el nuevo nombre.'})
                     return
-                cur_cat = conn.execute(
-                    'UPDATE products SET category = ? WHERE user_id = ? AND lower(trim(category)) = ?',
-                    (new_cat, user['id'], old_cat.lower())
-                )
+                if parent_cat:
+                    cur_cat = conn.execute(
+                        'UPDATE products SET subcategory = ? WHERE user_id = ? AND lower(trim(category)) = ? AND lower(trim(subcategory)) = ?',
+                        (new_cat, user['id'], parent_cat.lower(), old_cat.lower())
+                    )
+                else:
+                    cur_cat = conn.execute(
+                        'UPDATE products SET category = ? WHERE user_id = ? AND lower(trim(category)) = ?',
+                        (new_cat, user['id'], old_cat.lower())
+                    )
+                prof_row = conn.execute('SELECT categories_json FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
+                try:
+                    saved_cats = json.loads((prof_row['categories_json'] if prof_row and 'categories_json' in prof_row.keys() else '[]') or '[]')
+                    if not isinstance(saved_cats, list):
+                        saved_cats = []
+                except Exception:
+                    saved_cats = []
+                if parent_cat:
+                    for c_item in saved_cats:
+                        if str(c_item.get('name') or '').strip().lower() == parent_cat.lower():
+                            c_item['subcategories'] = [
+                                new_cat if str(s).strip().lower() == old_cat.lower() else s
+                                for s in (c_item.get('subcategories') or [])
+                            ]
+                else:
+                    merged_cats = []
+                    seen_m = {}
+                    for c_item in saved_cats:
+                        nm = str(c_item.get('name') or '').strip()
+                        if nm.lower() == old_cat.lower():
+                            nm = new_cat
+                        k = nm.lower()
+                        subs = [str(s).strip() for s in (c_item.get('subcategories') or []) if str(s).strip()]
+                        if k in seen_m:
+                            for s in subs:
+                                if s.lower() not in [x.lower() for x in seen_m[k]['subcategories']]:
+                                    seen_m[k]['subcategories'].append(s)
+                        else:
+                            obj = {'name': nm, 'subcategories': subs}
+                            seen_m[k] = obj
+                            merged_cats.append(obj)
+                    saved_cats = merged_cats
+                new_cats_json = json.dumps(saved_cats, ensure_ascii=False)
+                conn.execute('UPDATE store_profiles SET categories_json = ? WHERE user_id = ?', (new_cats_json, user['id']))
                 conn.commit()
                 updated_prods = conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()
-                self.send_json(200, {'updated_count': cur_cat.rowcount, 'products': [dict(x) for x in updated_prods]})
+                self.send_json(200, {'updated_count': cur_cat.rowcount, 'products': [dict(x) for x in updated_prods], 'categories_json': new_cats_json})
             finally:
                 conn.close()
             return
@@ -4002,9 +4294,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 apply_cost = bool(body.get('apply_to_cost'))
 
                 if cat and cat != 'ALL':
-                    prods = conn.execute('SELECT id, price, compare_price, wholesale_price, cost_price FROM products WHERE user_id = ? AND category = ?', (user['id'], cat)).fetchall()
+                    prods = conn.execute('SELECT id, price, compare_price, wholesale_price, wholesale_tiers_json, cost_price FROM products WHERE user_id = ? AND category = ?', (user['id'], cat)).fetchall()
                 else:
-                    prods = conn.execute('SELECT id, price, compare_price, wholesale_price, cost_price FROM products WHERE user_id = ?', (user['id'],)).fetchall()
+                    prods = conn.execute('SELECT id, price, compare_price, wholesale_price, wholesale_tiers_json, cost_price FROM products WHERE user_id = ?', (user['id'],)).fetchall()
 
                 def _scale_val(v):
                     raw_v = max(0.0, float(v or 0) * factor)
@@ -4016,9 +4308,14 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     ncomp = _scale_val(p['compare_price']) if float(p['compare_price'] or 0) > 0 else 0.0
                     nwh = _scale_val(p['wholesale_price']) if float(p['wholesale_price'] or 0) > 0 else 0.0
                     nc = _scale_val(p['cost_price']) if apply_cost else round(float(p['cost_price'] or 0), 2)
+                    try:
+                        old_tiers = json.loads((p['wholesale_tiers_json'] if 'wholesale_tiers_json' in p.keys() else '[]') or '[]')
+                        new_tiers = [{'min_qty': int(t['min_qty']), 'price': _scale_val(t['price'])} for t in old_tiers if isinstance(t, dict) and float(t.get('price') or 0) > 0]
+                    except Exception:
+                        new_tiers = []
                     conn.execute(
-                        'UPDATE products SET price = ?, compare_price = ?, wholesale_price = ?, cost_price = ? WHERE id = ? AND user_id = ?',
-                        (np, ncomp, nwh, nc, p['id'], user['id'])
+                        'UPDATE products SET price = ?, compare_price = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ? WHERE id = ? AND user_id = ?',
+                        (np, ncomp, nwh, json.dumps(new_tiers, ensure_ascii=False), nc, p['id'], user['id'])
                     )
                 conn.commit()
                 updated_prods = conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()
@@ -4849,6 +5146,29 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path.startswith('/api/public/store/') and path.endswith('/quote-shipping'):
+            if not SHIELD.check_rate('pub_quote', ip, limit=40, window_sec=60):
+                self.send_json(429, {'error': 'Demasiadas cotizaciones seguidas.'})
+                return
+            slug = re.sub(r'[^a-z0-9\-]', '', path.split('/')[4].strip().lower())[:64]
+            conn = get_db()
+            try:
+                profile = conn.execute('SELECT * FROM store_profiles WHERE lower(slug) = ?', (slug,)).fetchone()
+                if not profile:
+                    self.send_json(404, {'error': 'Tienda no encontrada'})
+                    return
+                dmethod = (body.get('delivery_method') or 'delivery').strip().lower()
+                if dmethod not in ('delivery', 'branch', 'pickup'):
+                    dmethod = 'delivery'
+                dprov = (body.get('customer_province') or '').strip()[:80]
+                dcp = (body.get('customer_postal_code') or '').strip()[:16]
+                net_m = max(0.0, float(body.get('net_merch') or 0))
+                quote = quote_correo_argentino_shipping(profile, conn, dmethod, dprov, dcp, net_m)
+                self.send_json(200, {'ok': True, **quote})
+            finally:
+                conn.close()
+            return
+
         if path.startswith('/api/public/store/') and path.endswith('/validate-coupon'):
             if not SHIELD.check_rate('pub_coupon', ip, limit=15, window_sec=60):
                 self.send_json(429, {'error': 'Demasiados intentos. Aguarda unos segundos.'})
@@ -4897,7 +5217,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 raw_del = body.get('delivery_method') or 'delivery'
                 if raw_del == 'pickup' and bool(profile['allow_pickup']):
                     delivery_method = 'pickup'
-                elif raw_del == 'branch' and float(profile['shipping_branch_rate'] or 0) > 0:
+                elif raw_del == 'branch':
                     delivery_method = 'branch'
                 else:
                     delivery_method = 'delivery'
@@ -4919,6 +5239,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 payment_method = (body.get('payment_method') or 'mercadopago').strip()[:32]
                 if payment_method not in ('mercadopago', 'transfer', 'cash', 'external_link'):
                     payment_method = 'mercadopago'
+                has_other_pay = bool(decrypt_secret(profile['mp_access_token'], conn) or (profile['bank_alias'] or '').strip() or (profile['external_pay_link'] or '').strip())
+                if payment_method == 'cash' and not bool(profile['cash_on_delivery']) and has_other_pay:
+                    self.send_json(400, {'error': 'Esta tienda no acepta pagos en efectivo. Selecciona otro medio de pago.'})
+                    return
 
                 if not cname or not cphone or not isinstance(req_items, list) or not req_items or len(req_items) > 60:
                     self.send_json(400, {'error': 'Completa tu nombre, WhatsApp y al menos un producto.'})
@@ -4990,18 +5314,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                                 self.send_json(400, {'error': f"Stock agotado para {prod['name']}."})
                                 return
 
-                        uprice = float(prod['price'])
-                        w_min = int(prod['wholesale_min_qty'] or 0) if 'wholesale_min_qty' in prod.keys() else 0
-                        w_price = float(prod['wholesale_price'] or 0) if 'wholesale_price' in prod.keys() else 0.0
-                        is_item_wh = (w_min > 0 and 0 < w_price < uprice and qty >= w_min)
-                        is_surtido_wh = (cart_wholesale_unlocked and 0 < w_price < uprice)
-                        is_wholesale = is_item_wh or is_surtido_wh
-                        if is_wholesale:
-                            uprice = w_price
+                        uprice, matched_wh_min, is_surtido_wh = resolve_wholesale_unit_price(prod, qty, cart_wholesale_unlocked)
+                        is_item_wh = matched_wh_min > 0
                         ucost = float(prod['cost_price'] or 0)
                         display_name = f"{prod['name']} ({vname})" if vname else prod['name']
                         if is_item_wh:
-                            display_name += f" [Mayorista {w_min}+]"
+                            display_name += f" [Mayorista {matched_wh_min}+]"
                         elif is_surtido_wh:
                             display_name += f" [Mayorista Surtido]"
                         sub = uprice * qty
@@ -5049,13 +5367,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     discount_label = ' + '.join(disc_parts)[:80]
                     net_merchandise = max(0.0, subtotal - discount_amount)
 
-                    free_min = float(profile['free_shipping_min'] or 0)
-                    if delivery_method == 'pickup':
-                        shipping_cost = 0.0
-                    elif free_min > 0 and net_merchandise >= free_min:
-                        shipping_cost = 0.0
-                    else:
-                        shipping_cost = compute_zone_shipping_rate(profile, delivery_method, cprov, ccp)
+                    q_ship = quote_correo_argentino_shipping(profile, conn, delivery_method, cprov, ccp, net_merchandise)
+                    shipping_cost = float(q_ship['cost'])
 
                     tax_rate = max(0.0, float(profile['tax_rate'] or 0))
                     tax_amount = round(net_merchandise * (tax_rate / 100.0), 2) if tax_rate > 0 else 0.0
@@ -5746,10 +6059,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol',
                     'tax_label', 'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link',
                     'cash_on_delivery', 'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct',
-                    'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'unpaid_cancel_hours', 'coupons_json',
+                    'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'unpaid_cancel_hours', 'coupons_json', 'categories_json',
                     'shipping_local_rate', 'shipping_regional_rate', 'shipping_patagonia_rate', 'shipping_flat_rate',
                     'shipping_branch_rate', 'free_shipping_min',
-                    'allow_pickup', 'next_folio_number', 'receipt_footer_message', 'mp_access_token',
+                    'allow_pickup', 'auto_correo_shipping', 'next_folio_number', 'receipt_footer_message', 'mp_access_token',
                     'ca_api_user', 'ca_api_pass', 'ca_agreement',
                     'staff_pin', 'voice_accent', 'voice_template'
                 ]
@@ -5783,7 +6096,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if variants is not None and len(variants) > 0:
                     stock_val = sum(max(0, int(v.get('stock') or 0)) for v in variants)
 
-                existing = conn.execute('SELECT description, compare_price, wholesale_min_qty, wholesale_price, image_url, gallery_json, variants_json FROM products WHERE id = ? AND user_id = ?', (pid, user['id'])).fetchone()
+                existing = conn.execute('SELECT description, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, subcategory, image_url, gallery_json, variants_json FROM products WHERE id = ? AND user_id = ?', (pid, user['id'])).fetchone()
                 if not existing:
                     self.send_json(404, {'error': 'Producto no encontrado'})
                     return
@@ -5797,17 +6110,28 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     gal_json = existing['gallery_json'] or '[]'
                 desc_val = (body.get('description') or '').strip()[:600] if 'description' in body else (existing['description'] or '')
                 comp_val = max(0.0, float(body.get('compare_price') or 0)) if 'compare_price' in body else float(existing['compare_price'] or 0)
-                w_min_val = max(0, int(body.get('wholesale_min_qty') or 0)) if 'wholesale_min_qty' in body else int(existing['wholesale_min_qty'] or 0)
-                w_price_val = max(0.0, float(body.get('wholesale_price') or 0)) if 'wholesale_price' in body else float(existing['wholesale_price'] or 0)
+                if 'wholesale_tiers' in body and isinstance(body['wholesale_tiers'], list):
+                    wt_tiers, w_min_val, w_price_val = sanitize_wholesale_tiers(body['wholesale_tiers'], body.get('wholesale_min_qty') or 0, body.get('wholesale_price') or 0)
+                    wt_json = json.dumps(wt_tiers, ensure_ascii=False)
+                else:
+                    w_min_val = max(0, int(body.get('wholesale_min_qty') or 0)) if 'wholesale_min_qty' in body else int(existing['wholesale_min_qty'] or 0)
+                    w_price_val = max(0.0, float(body.get('wholesale_price') or 0)) if 'wholesale_price' in body else float(existing['wholesale_price'] or 0)
+                    try:
+                        ex_wt = json.loads((existing['wholesale_tiers_json'] if 'wholesale_tiers_json' in existing.keys() else '[]') or '[]')
+                    except Exception:
+                        ex_wt = []
+                    wt_tiers, _, _ = sanitize_wholesale_tiers(ex_wt if not ('wholesale_min_qty' in body or 'wholesale_price' in body) else [], w_min_val, w_price_val)
+                    wt_json = json.dumps(wt_tiers, ensure_ascii=False)
 
                 prod_name = (body.get('name') or '').strip()[:140]
                 if not prod_name:
                     self.send_json(400, {'error': 'Ingresa el nombre del producto.'})
                     return
 
+                subcat_val = (body.get('subcategory') or '').strip()[:60] if 'subcategory' in body else (existing['subcategory'] if 'subcategory' in existing.keys() else '')
                 conn.execute(
                     '''UPDATE products
-                       SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, cost_price = ?, category = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?
+                       SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ?, category = ?, subcategory = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?
                        WHERE id = ? AND user_id = ?''',
                     (
                         prod_name,
@@ -5816,8 +6140,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         comp_val,
                         w_min_val,
                         w_price_val,
+                        wt_json,
                         max(0.0, float(body.get('cost_price') or 0)),
                         (body.get('category') or 'General').strip()[:60],
+                        subcat_val or '',
                         stock_val,
                         max(0, int(body.get('min_stock') or 3)),
                         (body.get('barcode') or '').strip()[:64],

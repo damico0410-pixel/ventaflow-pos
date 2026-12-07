@@ -159,6 +159,8 @@
         </div>
       </section>
 
+      <div id="st-subcategories" class="hidden flex items-center gap-1.5 overflow-x-auto pb-1"></div>
+
       <!-- Responsive Product Grid (2 cols mobile, 3 tablet, 4 desktop) -->
       <section id="st-products" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6"></section>
     </main>
@@ -266,6 +268,7 @@
                 <span id="pdm-cmp-wh" class="text-sm font-black text-amber-950">$ 0</span>
               </div>
             </div>
+            <div id="pdm-wholesale-tiers-list" class="space-y-1"></div>
             <button type="button" id="pdm-wh-pack-btn" onclick="quickAddWholesalePack()" class="w-full py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold text-xs shadow-sm">
               📦 Agregar Pack Mayorista
             </button>
@@ -437,7 +440,7 @@
 
             <div>
               <label class="text-xs font-semibold text-slate-600 block mb-1">Provincia *</label>
-              <input type="text" id="co-province" list="ar-provinces-list" oninput="updateCartBar()" onchange="loadCorreoAgenciesForCheckout()" maxlength="70" placeholder="Selecciona o escribe tu provincia..." class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
+              <input type="text" id="co-province" list="ar-provinces-list" oninput="scheduleLiveShippingQuote()" onchange="loadCorreoAgenciesForCheckout(); scheduleLiveShippingQuote()" maxlength="70" placeholder="Selecciona o escribe tu provincia..." class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-500">
               <datalist id="ar-provinces-list">
                 <option value="Ciudad Autónoma de Buenos Aires"></option>
                 <option value="Buenos Aires"></option>
@@ -464,6 +467,14 @@
                 <option value="Tierra del Fuego"></option>
                 <option value="Tucumán"></option>
               </datalist>
+            </div>
+
+            <div id="co-shipping-quote-box" class="hidden p-3 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between gap-2 text-xs">
+              <div class="min-w-0">
+                <span id="co-ship-quote-service" class="font-extrabold text-sky-950 block truncate">📮 Correo Argentino</span>
+                <span id="co-ship-quote-meta" class="text-[11px] text-sky-700 block truncate">Calculado automáticamente por CP y Provincia</span>
+              </div>
+              <span id="co-ship-quote-price" class="font-black text-sm text-sky-950 shrink-0">$ 0</span>
             </div>
 
             <div id="co-branch-box" class="hidden space-y-2.5 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200">
@@ -577,6 +588,7 @@
     let store = null;
     let products = [];
     let activeCategory = 'Todos';
+    let activeSubcategory = 'Todas';
     let searchQuery = '';
     let cart = [];
     let selectedDelivery = 'delivery';
@@ -785,11 +797,11 @@
         }
 
         // Delivery rate labels
-        const hasBranch = Number(store.shipping_branch_rate) > 0;
+        const hasBranch = Number(store.shipping_branch_rate) > 0 || store.auto_correo_shipping !== false;
         document.getElementById('btn-del-branch').classList.toggle('hidden', !hasBranch);
         document.getElementById('btn-del-pickup').classList.toggle('hidden', !store.allow_pickup);
-        document.getElementById('lbl-rate-delivery').innerText = Number(store.shipping_flat_rate) > 0 ? fmt(store.shipping_flat_rate) : 'GRATIS';
-        document.getElementById('lbl-rate-branch').innerText = hasBranch ? fmt(store.shipping_branch_rate) : '';
+        document.getElementById('lbl-rate-delivery').innerText = Number(store.shipping_flat_rate) > 0 ? fmt(store.shipping_flat_rate) : (store.auto_correo_shipping !== false ? 'Seg. CP' : 'GRATIS');
+        document.getElementById('lbl-rate-branch').innerText = Number(store.shipping_branch_rate) > 0 ? fmt(store.shipping_branch_rate) : (store.auto_correo_shipping !== false ? 'Seg. CP' : '');
 
         restoreSavedBuyerInfo();
         document.getElementById('coupon-box-wrap')?.classList.toggle('hidden', !store.has_coupons);
@@ -958,6 +970,7 @@
         if (delExp) delExp.innerText = `🚚 Enviamos directamente a la puerta de tu domicilio (${Number(store?.shipping_flat_rate) > 0 ? fmt(store.shipping_flat_rate) : 'Sin cargo de envío'}).`;
       }
       updateCartBar();
+      scheduleLiveShippingQuote();
     }
 
     let _caAgenciesList = [];
@@ -1058,17 +1071,58 @@
     }
 
     function renderCategories() {
-      const cats = ['Todos', ...new Set(products.map(p => p.category || 'General'))];
+      const savedCats = Array.isArray(store?.categories) ? store.categories.map(c => c?.name).filter(Boolean) : [];
+      const prodCats = products.map(p => p.category || 'General');
+      const cats = ['Todos', ...new Set([...savedCats, ...prodCats])];
       document.getElementById('st-categories').innerHTML = cats.map((c, idx) => `
         <button type="button" onclick="selectCatByIdx(${idx})" class="px-4 py-2 rounded-full text-xs sm:text-sm font-semibold shrink-0 transition-all ${activeCategory === c ? 'bg-slate-950 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}">
           ${esc(c)}
         </button>
       `).join('');
       window._catList = cats;
+
+      let subBar = document.getElementById('st-subcategories');
+      if (!subBar) {
+        subBar = document.createElement('div');
+        subBar.id = 'st-subcategories';
+        subBar.className = 'hidden flex items-center gap-1.5 overflow-x-auto pb-1 mt-2';
+        document.getElementById('st-categories')?.insertAdjacentElement('afterend', subBar);
+      }
+      if (activeCategory === 'Todos') {
+        activeSubcategory = 'Todas';
+        subBar.classList.add('hidden');
+        subBar.innerHTML = '';
+        return;
+      }
+      const savedMatch = (Array.isArray(store?.categories) ? store.categories : []).find(c => String(c?.name || '').toLowerCase() === activeCategory.toLowerCase());
+      const savedSubs = Array.isArray(savedMatch?.subcategories) ? savedMatch.subcategories : [];
+      const prodSubs = products.filter(p => (p.category || 'General') === activeCategory && (p.subcategory || '').trim()).map(p => p.subcategory.trim());
+      const subs = [...new Set([...savedSubs, ...prodSubs])];
+      if (!subs.length) {
+        activeSubcategory = 'Todas';
+        subBar.classList.add('hidden');
+        subBar.innerHTML = '';
+        return;
+      }
+      const allSubs = ['Todas', ...subs];
+      window._subCatList = allSubs;
+      subBar.classList.remove('hidden');
+      subBar.innerHTML = allSubs.map((sc, idx) => `
+        <button type="button" onclick="selectSubCatByIdx(${idx})" class="px-3 py-1.5 rounded-full text-[11px] font-bold shrink-0 transition-all ${activeSubcategory === sc ? 'bg-sky-700 text-white shadow-sm' : 'bg-sky-50 text-sky-900 border border-sky-200 hover:bg-sky-100'}">
+          ${sc === 'Todas' ? 'Todas en ' + esc(activeCategory) : '↳ ' + esc(sc)}
+        </button>
+      `).join('');
     }
 
     function selectCatByIdx(idx) {
       activeCategory = (window._catList || ['Todos'])[idx] || 'Todos';
+      activeSubcategory = 'Todas';
+      renderCategories();
+      renderStoreProducts();
+    }
+
+    function selectSubCatByIdx(idx) {
+      activeSubcategory = (window._subCatList || ['Todas'])[idx] || 'Todas';
       renderCategories();
       renderStoreProducts();
     }
@@ -1079,8 +1133,9 @@
 
       let filtered = products.filter(p => {
         if (activeCategory !== 'Todos' && (p.category || 'General') !== activeCategory) return false;
+        if (activeCategory !== 'Todos' && activeSubcategory !== 'Todas' && (p.subcategory || '').trim() !== activeSubcategory) return false;
         if (wholesaleViewMode && !(Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < Number(p.price))) return false;
-        if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q) || String(p.description || '').toLowerCase().includes(q))) return false;
+        if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q) || String(p.subcategory || '').toLowerCase().includes(q) || String(p.description || '').toLowerCase().includes(q))) return false;
         return true;
       });
 
@@ -1145,7 +1200,7 @@
             <!-- Card Body -->
             <div class="p-3.5 sm:p-4 flex-1 flex flex-col justify-between space-y-3">
               <div onclick="openProductDetailModal('${safeId}')" class="cursor-pointer space-y-1">
-                <span class="text-[10px] uppercase tracking-widest font-semibold text-slate-400 block truncate">${esc(p.category || 'General')}</span>
+                <span class="text-[10px] uppercase tracking-widest font-semibold text-slate-400 block truncate">${esc(p.category || 'General')}${p.subcategory ? ' › ' + esc(p.subcategory) : ''}</span>
                 <h3 class="font-bold text-sm sm:text-[15px] text-slate-950 leading-snug line-clamp-2 group-hover:text-violet-700 transition-colors">${esc(p.name)}</h3>
                 ${p.description ? `<p class="text-xs text-slate-500 line-clamp-1">${esc(p.description)}</p>` : ''}
                 ${hasVariants && availVars.length ? `<div class="flex flex-wrap gap-1 pt-1">${availVars.slice(0, 4).map(v => `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">${esc(v.name)}</span>`).join('')}</div>` : ''}
@@ -1156,11 +1211,15 @@
                   <span class="font-extrabold text-base sm:text-lg text-slate-950">${esc(fmt(price))}</span>
                   ${hasSale ? `<span class="text-xs text-slate-400 line-through">${esc(fmt(comp))}</span>` : ''}
                 </div>
-                ${Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < price ? (() => {
-                  const whPct = Math.round(((price - Number(p.wholesale_price)) / price) * 100);
-                  const wMinCard = Number(p.wholesale_min_qty) > 0 ? `${Number(p.wholesale_min_qty)}+ u.` : `Surtido ${Number(store?.wholesale_cart_min_qty || 0)}+`;
-                  return `<div class="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200/90 text-[10px] font-bold text-amber-950 flex items-center justify-between gap-1"><span>📦 Mayorista (${wMinCard}):</span><span class="font-black">${esc(fmt(p.wholesale_price))} (-${whPct}%)</span></div>`;
-                })() : ''}
+                ${(() => {
+                  const tiers = getProductWholesaleTiers(p).filter(t => t.price > 0 && t.price < price);
+                  if (!tiers.length) return '';
+                  const first = tiers[0];
+                  const whPct = Math.round(((price - first.price) / price) * 100);
+                  const wMinCard = first.min_qty > 0 ? `${first.min_qty}+ u.` : `Surtido ${Number(store?.wholesale_cart_min_qty || 0)}+`;
+                  const extra = tiers.length > 1 ? ` · ${tiers.length} esc.` : '';
+                  return `<div class="px-2 py-1 rounded-lg bg-amber-50 border border-amber-200/90 text-[10px] font-bold text-amber-950 flex items-center justify-between gap-1"><span>📦 Mayorista (${wMinCard}${extra}):</span><span class="font-black">${esc(fmt(first.price))} (-${whPct}%)</span></div>`;
+                })()}
 
                 ${out ? `
                   <button type="button" onclick="openProductDetailModal('${safeId}')" class="w-full py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-950 font-bold text-xs transition-all">🔔 Avisarme cuando vuelva</button>
@@ -1224,7 +1283,7 @@
       const price = Number(p.price || 0);
       const hasSale = comp > price && price > 0;
       document.getElementById('pdm-sale-badge').classList.toggle('hidden', !hasSale);
-      document.getElementById('pdm-cat').innerText = p.category || 'General';
+      document.getElementById('pdm-cat').innerText = p.subcategory ? `${p.category || 'General'} › ${p.subcategory}` : (p.category || 'General');
       document.getElementById('pdm-name').innerText = p.name;
       document.getElementById('pdm-price').innerText = fmt(price);
       const compEl = document.getElementById('pdm-compare');
@@ -1235,17 +1294,30 @@
         compEl.classList.add('hidden');
       }
       const wbEl = document.getElementById('pdm-wholesale-badge');
-      const hasValidWh = Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < price && (Number(p.wholesale_min_qty) > 0 || Number(store?.wholesale_cart_min_qty) > 0);
+      const whTiers = getProductWholesaleTiers(p).filter(t => t.price > 0 && t.price < price);
+      const hasValidWh = whTiers.length > 0 && (whTiers[0].min_qty > 0 || Number(store?.wholesale_cart_min_qty) > 0);
       if (hasValidWh) {
-        const whPct = Math.round(((price - Number(p.wholesale_price)) / price) * 100);
-        const wMinM = Number(p.wholesale_min_qty) > 0 ? Number(p.wholesale_min_qty) : Number(store?.wholesale_cart_min_qty || 3);
+        const firstT = whTiers[0];
+        const whPct = Math.round(((price - firstT.price) / price) * 100);
+        const wMinM = firstT.min_qty > 0 ? firstT.min_qty : Number(store?.wholesale_cart_min_qty || 3);
         document.getElementById('pdm-cmp-retail').innerText = fmt(price);
-        document.getElementById('pdm-cmp-wh-lbl').innerText = Number(p.wholesale_min_qty) > 0 ? `Mayorista (${wMinM}+ u.) · -${whPct}%` : `Mayorista Surtido · -${whPct}%`;
-        document.getElementById('pdm-cmp-wh').innerText = `${fmt(p.wholesale_price)} c/u`;
+        document.getElementById('pdm-cmp-wh-lbl').innerText = firstT.min_qty > 0 ? `Mayorista (${wMinM}+ u.) · -${whPct}%` : `Mayorista Surtido · -${whPct}%`;
+        document.getElementById('pdm-cmp-wh').innerText = `${fmt(firstT.price)} c/u`;
+        const tiersBox = document.getElementById('pdm-wholesale-tiers-list');
+        if (tiersBox) {
+          tiersBox.innerHTML = whTiers.length > 1 ? whTiers.map(t => {
+            const pOff = Math.round(((price - t.price) / price) * 100);
+            const canAdd = Number(p.stock) >= t.min_qty;
+            return `<div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-amber-200 text-[11px]">
+              <span class="font-bold text-amber-950">📦 ${t.min_qty}+ unid.: <strong>${esc(fmt(t.price))}</strong> c/u <span class="text-emerald-700">(-${pOff}%)</span></span>
+              ${canAdd ? `<button type="button" onclick="quickAddWholesaleQty(${t.min_qty})" class="px-2 py-0.5 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-[10px]">+x${t.min_qty}</button>` : ''}
+            </div>`;
+          }).join('') : '';
+        }
         const pkBtn = document.getElementById('pdm-wh-pack-btn');
         if (pkBtn) {
-          pkBtn.classList.toggle('hidden', !(Number(p.wholesale_min_qty) > 0 && Number(p.stock) >= Number(p.wholesale_min_qty)));
-          pkBtn.innerText = `📦 Agregar Pack Mayorista (x${wMinM} · ${fmt(Number(p.wholesale_price) * wMinM)})`;
+          pkBtn.classList.toggle('hidden', !(firstT.min_qty > 0 && Number(p.stock) >= firstT.min_qty));
+          pkBtn.innerText = `📦 Agregar Pack Mayorista (x${wMinM} · ${fmt(firstT.price * wMinM)})`;
         }
         wbEl.classList.remove('hidden');
       } else {
@@ -1496,6 +1568,7 @@
           price: Number(p.price),
           wholesale_min_qty: Number(p.wholesale_min_qty || 0),
           wholesale_price: Number(p.wholesale_price || 0),
+          wholesale_tiers: getProductWholesaleTiers(p),
           quantity: Math.min(qtyToAdd, maxStock),
           maxStock
         });
@@ -1526,13 +1599,33 @@
       return totalU >= minCartQ;
     }
 
-    function getEffectiveUnitPrice(item) {
-      const wMin = Number(item.wholesale_min_qty || 0);
-      const wPrice = Number(item.wholesale_price || 0);
-      const retail = Number(item.price || 0);
-      if (wPrice > 0 && wPrice < retail) {
-        if ((wMin > 0 && item.quantity >= wMin) || isSurtidoWholesaleUnlocked()) return wPrice;
+    function getProductWholesaleTiers(p) {
+      const raw = Array.isArray(p?.wholesale_tiers) ? p.wholesale_tiers : [];
+      const clean = raw
+        .map(t => ({ min_qty: Number(t.min_qty || 0), price: Number(t.price || 0) }))
+        .filter(t => t.min_qty >= 1 && t.price > 0)
+        .sort((a, b) => a.min_qty - b.min_qty);
+      if (!clean.length && Number(p?.wholesale_price) > 0) {
+        clean.push({ min_qty: Number(p?.wholesale_min_qty || 0), price: Number(p.wholesale_price) });
       }
+      return clean;
+    }
+
+    function quickAddWholesaleQty(q) {
+      if (!detailProduct) return;
+      detailQty = Math.max(1, Number(q) || 1);
+      confirmAddFromDetailModal();
+    }
+
+    function getEffectiveUnitPrice(item) {
+      const retail = Number(item.price || 0);
+      const tiers = getProductWholesaleTiers(item).filter(t => t.price > 0 && t.price < retail);
+      let matched = null;
+      for (const t of tiers) {
+        if (t.min_qty > 0 && Number(item.quantity || 0) >= t.min_qty) matched = t;
+      }
+      if (matched) return matched.price;
+      if (isSurtidoWholesaleUnlocked() && tiers.length) return tiers[0].price;
       return retail;
     }
 
@@ -1575,6 +1668,64 @@
         loadCorreoAgenciesForCheckout();
       }
       updateCartBar();
+      scheduleLiveShippingQuote();
+    }
+
+    let liveShippingQuote = null;
+    let _shipQuoteTimer = null;
+
+    function scheduleLiveShippingQuote() {
+      clearTimeout(_shipQuoteTimer);
+      _shipQuoteTimer = setTimeout(fetchLiveShippingQuote, 240);
+    }
+
+    async function fetchLiveShippingQuote() {
+      const box = document.getElementById('co-shipping-quote-box');
+      if (!storeSlug || selectedDelivery === 'pickup') {
+        liveShippingQuote = null;
+        if (box) box.classList.add('hidden');
+        updateCartBar();
+        return;
+      }
+      const cp = (document.getElementById('co-cp')?.value || '').trim();
+      const prov = (document.getElementById('co-province')?.value || '').trim();
+      if (extractArCpNumber(cp) < 1000 && !prov) {
+        liveShippingQuote = null;
+        if (box) box.classList.add('hidden');
+        updateCartBar();
+        return;
+      }
+      try {
+        const subOnly = cart.reduce((s, i) => s + getEffectiveUnitPrice(i) * i.quantity, 0);
+        const res = await fetch(`/api/public/store/${encodeURIComponent(storeSlug)}/quote-shipping`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            delivery_method: selectedDelivery,
+            customer_postal_code: cp,
+            customer_province: prov,
+            net_merch: subOnly
+          })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          liveShippingQuote = data;
+          if (box) {
+            box.classList.remove('hidden');
+            const srvEl = document.getElementById('co-ship-quote-service');
+            const metaEl = document.getElementById('co-ship-quote-meta');
+            const prEl = document.getElementById('co-ship-quote-price');
+            if (srvEl) srvEl.innerText = `📮 ${data.service_label || 'Correo Argentino'}`;
+            if (metaEl) metaEl.innerText = `${data.zone_label || 'Envío Nacional'} • ${data.estimated_days || '2 a 5 días hábiles'}`;
+            if (prEl) prEl.innerText = data.free_shipping || Number(data.cost) <= 0 ? '¡GRATIS!' : fmt(data.cost);
+          }
+          const lblDel = document.getElementById('lbl-rate-delivery');
+          const lblBr = document.getElementById('lbl-rate-branch');
+          if (selectedDelivery === 'delivery' && lblDel) lblDel.innerText = Number(data.cost) <= 0 ? 'GRATIS' : fmt(data.cost);
+          if (selectedDelivery === 'branch' && lblBr) lblBr.innerText = Number(data.cost) <= 0 ? 'GRATIS' : fmt(data.cost);
+          updateCartBar();
+        }
+      } catch {}
     }
 
     function computeZoneDeliveryRate() {
@@ -1659,7 +1810,13 @@
       const freeMin = Number(store?.free_shipping_min || 0);
       let ship = 0;
       if (selectedDelivery !== 'pickup') {
-        ship = (freeMin > 0 && netMerch >= freeMin) ? 0 : computeZoneDeliveryRate();
+        if (freeMin > 0 && netMerch >= freeMin) {
+          ship = 0;
+        } else if (liveShippingQuote && Number.isFinite(Number(liveShippingQuote.cost))) {
+          ship = Number(liveShippingQuote.cost);
+        } else {
+          ship = computeZoneDeliveryRate();
+        }
       }
       const taxRate = Number(store?.tax_rate || 0);
       const tax = taxRate > 0 ? Math.round(netMerch * (taxRate / 100) * 100) / 100 : 0;
