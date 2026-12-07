@@ -809,7 +809,7 @@ def init_db():
             cost_price REAL DEFAULT 0,
             category TEXT DEFAULT 'General',
             subcategory TEXT DEFAULT '',
-            weight_grams INTEGER DEFAULT 500,
+            weight_grams INTEGER DEFAULT 20,
             stock INTEGER DEFAULT 10,
             min_stock INTEGER DEFAULT 3,
             barcode TEXT DEFAULT '',
@@ -956,7 +956,7 @@ def init_db():
         "ALTER TABLE products ADD COLUMN image_url TEXT DEFAULT ''",
         "ALTER TABLE products ADD COLUMN variants_json TEXT DEFAULT '[]'",
         "ALTER TABLE products ADD COLUMN subcategory TEXT DEFAULT ''",
-        "ALTER TABLE products ADD COLUMN weight_grams INTEGER DEFAULT 500",
+        "ALTER TABLE products ADD COLUMN weight_grams INTEGER DEFAULT 20",
         "ALTER TABLE store_profiles ADD COLUMN categories_json TEXT DEFAULT '[]'",
         "ALTER TABLE store_profiles ADD COLUMN auto_correo_shipping INTEGER DEFAULT 1",
         "ALTER TABLE store_profiles ADD COLUMN wholesale_rules_json TEXT DEFAULT '[]'",
@@ -1042,6 +1042,16 @@ def init_db():
         except Exception:
             if IS_POSTGRES:
                 conn.rollback()
+
+    try:
+        m_flag = c.execute("SELECT value FROM platform_settings WHERE key = 'MIGRATED_WEIGHT_20G'").fetchone()
+        if not m_flag:
+            c.execute("UPDATE products SET weight_grams = 20 WHERE weight_grams IS NULL OR weight_grams = 500")
+            c.execute("INSERT INTO platform_settings (key, value) VALUES ('MIGRATED_WEIGHT_20G', '1')")
+            conn.commit()
+    except Exception:
+        if IS_POSTGRES:
+            conn.rollback()
 
     indexes = [
         "CREATE INDEX IF NOT EXISTS idx_products_user ON products(user_id)",
@@ -1357,7 +1367,7 @@ def fetch_micorreo_live_rate(profile_row, conn, delivery_method: str, dest_cp: s
 
 
 def _ca_weight_multiplier(weight_grams: int) -> float:
-    w = max(100, int(weight_grams or 500))
+    w = max(1, int(weight_grams or 20))
     if w <= 1000:
         return 1.0
     if w <= 2000:
@@ -1369,8 +1379,8 @@ def _ca_weight_multiplier(weight_grams: int) -> float:
     return 2.80
 
 
-def quote_correo_argentino_shipping(profile_row, conn, delivery_method: str, dest_province: str = '', dest_cp: str = '', net_merch: float = 0.0, total_weight_grams: int = 500) -> dict:
-    w_g = max(100, min(50000, int(total_weight_grams or 500)))
+def quote_correo_argentino_shipping(profile_row, conn, delivery_method: str, dest_province: str = '', dest_cp: str = '', net_merch: float = 0.0, total_weight_grams: int = 20) -> dict:
+    w_g = max(1, min(50000, int(total_weight_grams or 20)))
     if delivery_method == 'pickup':
         return {'cost': 0.0, 'free_shipping': True, 'zone_label': 'Retiro en Local', 'service_label': 'Retiro en Punto de Entrega', 'source': 'pickup', 'estimated_days': 'Inmediato', 'weight_grams': w_g}
     keys = profile_row.keys() if profile_row else []
@@ -4496,7 +4506,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         max(0.0, float(body.get('cost_price') or 0)),
                         (body.get('category') or 'General').strip()[:60],
                         (body.get('subcategory') or '').strip()[:60],
-                        max(10, min(50000, int(body.get('weight_grams') or 500))),
+                        max(1, min(50000, int(body.get('weight_grams') or 20))),
                         stock_val,
                         max(0, int(body.get('min_stock') or 3)),
                         (body.get('barcode') or '').strip()[:64],
@@ -4706,7 +4716,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         pprice = max(0.0, float(row.get('price') or 0))
                         pcost = max(0.0, float(row.get('cost_price') or 0))
                         pstock = max(0, int(float(row.get('stock') or 0)))
-                        pweight = max(10, min(50000, int(float(row.get('weight_grams') or 500))))
+                        pweight = max(1, min(50000, int(float(row.get('weight_grams') or 20))))
                         w_min = max(0, int(float(row.get('wholesale_min_qty') or 0)))
                         w_pr = max(0.0, float(row.get('wholesale_price') or 0))
                     except Exception:
@@ -5668,7 +5678,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 dprov = (body.get('customer_province') or '').strip()[:80]
                 dcp = (body.get('customer_postal_code') or '').strip()[:16]
                 net_m = max(0.0, float(body.get('net_merch') or 0))
-                w_g = max(100, min(50000, int(body.get('total_weight_grams') or 500)))
+                w_g = max(1, min(50000, int(body.get('total_weight_grams') or 20)))
                 quote = quote_correo_argentino_shipping(profile, conn, dmethod, dprov, dcp, net_m, w_g)
                 self.send_json(200, {'ok': True, **quote})
             finally:
@@ -5833,8 +5843,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         csub = ucost * qty
                         subtotal += sub
                         total_cost += csub
-                        pw_g = int(prod['weight_grams'] or 500) if 'weight_grams' in prod.keys() else 500
-                        total_weight_grams += max(10, pw_g) * qty
+                        pw_g = int(prod['weight_grams'] or 20) if 'weight_grams' in prod.keys() else 20
+                        total_weight_grams += max(1, pw_g) * qty
                         enriched_items.append({
                             'productId': prod['id'],
                             'productName': display_name,
@@ -5876,7 +5886,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     discount_label = ' + '.join(disc_parts)[:80]
                     net_merchandise = max(0.0, subtotal - discount_amount)
 
-                    q_ship = quote_correo_argentino_shipping(profile, conn, delivery_method, cprov, ccp, net_merchandise, total_weight_grams or 500)
+                    q_ship = quote_correo_argentino_shipping(profile, conn, delivery_method, cprov, ccp, net_merchandise, total_weight_grams or 20)
                     shipping_cost = float(q_ship['cost'])
 
                     tax_rate = max(0.0, float(profile['tax_rate'] or 0))
@@ -6663,7 +6673,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 subcat_val = (body.get('subcategory') or '').strip()[:60] if 'subcategory' in body else (existing['subcategory'] if 'subcategory' in existing.keys() else '')
-                weight_val = max(10, min(50000, int(body.get('weight_grams') or 500))) if 'weight_grams' in body else (int(existing['weight_grams'] or 500) if 'weight_grams' in existing.keys() else 500)
+                weight_val = max(1, min(50000, int(body.get('weight_grams') or 20))) if 'weight_grams' in body else (int(existing['weight_grams'] or 20) if 'weight_grams' in existing.keys() else 20)
                 conn.execute(
                     '''UPDATE products
                        SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ?, category = ?, subcategory = ?, weight_grams = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?

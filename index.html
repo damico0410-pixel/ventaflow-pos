@@ -1787,8 +1787,8 @@
           <input type="number" id="prod-min-stock" value="3" class="w-full min-w-0 mt-1 px-3 py-1.5 bg-purple-50/40 border border-purple-200 rounded-xl font-bold">
         </div>
         <div>
-          <label class="font-medium text-sky-800 block" title="Peso en gramos para cotizar Correo Argentino con precisión (ej: 500 = 0.5kg)">Peso (g)</label>
-          <input type="number" id="prod-weight-grams" value="500" min="10" max="50000" class="w-full min-w-0 mt-1 px-3 py-1.5 bg-sky-50/50 border border-sky-200 rounded-xl font-bold text-sky-900">
+          <label class="font-medium text-sky-800 block" title="Peso en gramos para cotizar Correo Argentino con precisión (predeterminado: 20g)">Peso (g)</label>
+          <input type="number" id="prod-weight-grams" value="20" min="1" max="50000" class="w-full min-w-0 mt-1 px-3 py-1.5 bg-sky-50/50 border border-sky-200 rounded-xl font-bold text-sky-900">
         </div>
       </div>
 
@@ -6195,7 +6195,7 @@
       const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const rows = (state.products || []).map(p => [
         p.name, p.category || 'General', p.subcategory || '', p.price || 0, p.cost_price || 0,
-        p.stock || 0, p.weight_grams || 500, p.barcode || '', p.wholesale_min_qty || 0, p.wholesale_price || 0
+        p.stock || 0, p.weight_grams || 20, p.barcode || '', p.wholesale_min_qty || 0, p.wholesale_price || 0
       ].map(escCsv).join(';'));
       const csv = '\uFEFF' + headers.join(';') + '\r\n' + rows.join('\r\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -6227,7 +6227,7 @@
             price: parseFloat((cols[3] || '0').replace(',', '.')) || 0,
             cost_price: parseFloat((cols[4] || '0').replace(',', '.')) || 0,
             stock: parseInt(cols[5]) || 0,
-            weight_grams: parseInt(cols[6]) || 500,
+            weight_grams: parseInt(cols[6]) || 20,
             barcode: cols[7] || '',
             wholesale_min_qty: parseInt(cols[8]) || 0,
             wholesale_price: parseFloat((cols[9] || '0').replace(',', '.')) || 0
@@ -6804,7 +6804,7 @@
       syncProductSubcategoryDatalist();
       document.getElementById('prod-stock').value = '10';
       document.getElementById('prod-min-stock').value = '3';
-      if (document.getElementById('prod-weight-grams')) document.getElementById('prod-weight-grams').value = '500';
+      if (document.getElementById('prod-weight-grams')) document.getElementById('prod-weight-grams').value = '20';
       document.getElementById('prod-barcode').value = '779' + Math.floor(10000 + Math.random() * 89999);
       syncProductImagePreview();
       renderGalleryDraft();
@@ -6889,7 +6889,7 @@
       syncProductSubcategoryDatalist();
       document.getElementById('prod-stock').value = p.stock ?? 0;
       document.getElementById('prod-min-stock').value = p.min_stock ?? 3;
-      if (document.getElementById('prod-weight-grams')) document.getElementById('prod-weight-grams').value = p.weight_grams ?? 500;
+      if (document.getElementById('prod-weight-grams')) document.getElementById('prod-weight-grams').value = p.weight_grams ?? 20;
       document.getElementById('prod-barcode').value = p.barcode || '';
       syncProductImagePreview();
       renderGalleryDraft();
@@ -6941,7 +6941,7 @@
         subcategory: document.getElementById('prod-subcategory')?.value.trim() || '',
         stock: parseInt(document.getElementById('prod-stock').value) || 0,
         min_stock: parseInt(document.getElementById('prod-min-stock').value) || 3,
-        weight_grams: Math.max(10, parseInt(document.getElementById('prod-weight-grams')?.value) || 500),
+        weight_grams: Math.max(1, parseInt(document.getElementById('prod-weight-grams')?.value) || 20),
         barcode: document.getElementById('prod-barcode').value.trim(),
         image_url: prodImageDataUrl,
         gallery: prodGalleryDraft,

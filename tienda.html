@@ -1602,7 +1602,7 @@
           wholesale_min_qty: Number(p.wholesale_min_qty || 0),
           wholesale_price: Number(p.wholesale_price || 0),
           wholesale_tiers: getProductWholesaleTiers(p),
-          weight_grams: Number(p.weight_grams || 500),
+          weight_grams: Number(p.weight_grams || 20),
           quantity: Math.min(qtyToAdd, maxStock),
           maxStock
         });
@@ -1732,7 +1732,7 @@
       }
       try {
         const subOnly = cart.reduce((s, i) => s + getEffectiveUnitPrice(i) * i.quantity, 0);
-        const totalWeightG = cart.reduce((s, i) => s + (Number(i.weight_grams || 500) * Number(i.quantity || 1)), 0) || 500;
+        const totalWeightG = cart.reduce((s, i) => s + (Number(i.weight_grams || 20) * Number(i.quantity || 1)), 0) || 20;
         const res = await fetch(`/api/public/store/${encodeURIComponent(activeSlug)}/quote-shipping`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
