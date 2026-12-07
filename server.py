@@ -6,6 +6,7 @@ import re
 import hmac
 import math
 import json
+import gzip
 import time
 import base64
 import sqlite3
@@ -1005,6 +1006,22 @@ def init_db():
     for alter_sql in migrations:
         try:
             c.execute(alter_sql)
+            conn.commit()
+        except Exception:
+            if IS_POSTGRES:
+                conn.rollback()
+
+    db_indexes = [
+        "CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders (user_id, created_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_orders_tracking ON orders (tracking_code)",
+        "CREATE INDEX IF NOT EXISTS idx_products_user_cat ON products (user_id, category)",
+        "CREATE INDEX IF NOT EXISTS idx_customers_user_phone ON customers (user_id, phone)",
+        "CREATE INDEX IF NOT EXISTS idx_waitlist_user_prod ON stock_waitlist (user_id, product_id)",
+        "CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions (token)",
+    ]
+    for idx_sql in db_indexes:
+        try:
+            c.execute(idx_sql)
             conn.commit()
         except Exception:
             if IS_POSTGRES:
@@ -2442,6 +2459,55 @@ def start_keepalive_daemon():
     t.start()
 
 
+def sign_order_proof_sig(order_id: str, user_id: int, conn=None) -> str:
+    master = get_master_key(conn)
+    return hmac.new(master, f"vf-proof:{order_id}:{int(user_id)}".encode('utf-8'), hashlib.sha256).hexdigest()[:24]
+
+
+def slim_product_for_client(p_dict: dict) -> dict:
+    out = dict(p_dict)
+    pid = out.get('id') or ''
+    img_u = out.get('image_url') or ''
+    if pid and img_u.startswith('data:image/'):
+        vtag = hashlib.sha1(img_u.encode('ascii', errors='ignore')).hexdigest()[:10]
+        out['image_url'] = f"/api/public/media/product/{pid}?v={vtag}"
+    try:
+        gal = json.loads(out.get('gallery_json') or '[]')
+        if isinstance(gal, list) and gal:
+            slim_gal = []
+            for idx, g in enumerate(gal):
+                if isinstance(g, str) and g.startswith('data:image/') and pid:
+                    gtag = hashlib.sha1(g.encode('ascii', errors='ignore')).hexdigest()[:10]
+                    slim_gal.append(f"/api/public/media/product/{pid}/gallery/{idx}?v={gtag}")
+                elif isinstance(g, str) and g:
+                    slim_gal.append(g)
+            out['gallery_json'] = json.dumps(slim_gal, ensure_ascii=False)
+    except Exception:
+        pass
+    return out
+
+
+def slim_order_for_client(o_dict: dict, conn=None) -> dict:
+    out = dict(o_dict)
+    tcode = out.get('tracking_code') or ''
+    oid = out.get('id') or ''
+    uid = int(out.get('user_id') or 0)
+    pp = out.get('packing_photo_url') or ''
+    if tcode and pp.startswith('data:image/'):
+        vtag = hashlib.sha1(pp.encode('ascii', errors='ignore')).hexdigest()[:10]
+        out['packing_photo_url'] = f"/api/public/media/packing/{tcode}?v={vtag}"
+    pop = out.get('packing_open_photo_url') or ''
+    if tcode and pop.startswith('data:image/'):
+        vtag = hashlib.sha1(pop.encode('ascii', errors='ignore')).hexdigest()[:10]
+        out['packing_open_photo_url'] = f"/api/public/media/packing-open/{tcode}?v={vtag}"
+    tp = out.get('transfer_proof_url') or ''
+    if oid and uid and tp.startswith('data:image/'):
+        vtag = hashlib.sha1(tp.encode('ascii', errors='ignore')).hexdigest()[:10]
+        sig = sign_order_proof_sig(oid, uid, conn)
+        out['transfer_proof_url'] = f"/api/media/order-proof/{oid}?sig={sig}&v={vtag}"
+    return out
+
+
 class PayloadTooLargeError(Exception):
     pass
 
@@ -2545,12 +2611,21 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         self.send_security_headers()
         self.end_headers()
 
+    def _accepts_gzip(self) -> bool:
+        return 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
+
     def send_json(self, code, payload, extra_headers=None):
         body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+        use_gz = self._accepts_gzip() and len(body) >= 1024
+        if use_gz:
+            body = gzip.compress(body, compresslevel=5)
         self.send_response(code)
         self.send_security_headers()
         self.send_header('Content-Type', 'application/json; charset=utf-8')
         self.send_header('Cache-Control', 'no-store')
+        if use_gz:
+            self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Vary', 'Accept-Encoding')
         if extra_headers:
             for hk, hv in extra_headers.items():
                 self.send_header(hk, hv)
@@ -2570,6 +2645,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             return
         with open(full_path, 'rb') as f:
             content = f.read()
+        use_gz = self._accepts_gzip() and len(content) >= 1024 and not route_path.endswith(('.png', '.jpg', '.jpeg', '.webp'))
+        if use_gz:
+            content = gzip.compress(content, compresslevel=5)
         self.send_response(200)
         self.send_security_headers()
         self.send_header('Content-Type', content_type)
@@ -2577,6 +2655,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             self.send_header('Cache-Control', 'no-cache')
         else:
             self.send_header('Cache-Control', 'public, max-age=3600')
+        if use_gz:
+            self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Vary', 'Accept-Encoding')
         self.send_header('Content-Length', str(len(content)))
         self.end_headers()
         if not head_only:
@@ -2818,8 +2899,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 waitlist_rows = conn.execute('SELECT * FROM stock_waitlist WHERE user_id = ? ORDER BY created_at DESC LIMIT 200', (user['id'],)).fetchall()
 
                 prof_dict = sanitize_profile_for_client(profile, conn, is_staff=is_staff)
-                prods_list = [dict(p) for p in products]
-                orders_list = [dict(o) for o in orders]
+                prods_list = [slim_product_for_client(dict(p)) for p in products]
+                orders_list = [slim_order_for_client(dict(o), conn) for o in orders]
                 expenses_list = [dict(e) for e in expenses]
                 waitlist_list = [dict(w) for w in waitlist_rows]
 
@@ -3247,6 +3328,84 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(raw)
             return
 
+        # Endpoint binario firmado con HMAC para comprobante de transferencia (cero Base64 en bootstrap)
+        if path.startswith('/api/media/order-proof/'):
+            oid = re.sub(r'[^a-zA-Z0-9_\-]', '', path.split('/')[4])[:48]
+            sig = (query.get('sig') or [''])[0].strip()
+            conn = get_db()
+            try:
+                orow = conn.execute('SELECT id, user_id, transfer_proof_url FROM orders WHERE id = ?', (oid,)).fetchone()
+                expected = sign_order_proof_sig(oid, orow['user_id'], conn) if orow else ''
+            finally:
+                conn.close()
+            if not orow or not sig or not hmac.compare_digest(sig, expected):
+                self.send_json(403, {'error': 'Firma de comprobante inválida'})
+                return
+            src = (orow['transfer_proof_url'] or '')
+            m = re.match(r'^data:(image/(?:png|jpeg|jpg|webp));base64,(.+)$', src, re.S)
+            if not m:
+                self.send_json(404, {'error': 'Comprobante no disponible'})
+                return
+            etag = f'"{hashlib.sha1(src.encode("ascii", errors="ignore")).hexdigest()[:16]}"'
+            if (self.headers.get('If-None-Match') or '').strip() == etag:
+                self.send_response(304)
+                self.send_security_headers()
+                self.send_header('ETag', etag)
+                self.send_header('Cache-Control', 'private, max-age=3600')
+                self.end_headers()
+                return
+            raw = base64.b64decode(m.group(2))
+            self.send_response(200)
+            self.send_security_headers()
+            self.send_header('Content-Type', m.group(1).replace('jpg', 'jpeg'))
+            self.send_header('ETag', etag)
+            self.send_header('Cache-Control', 'private, max-age=3600')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        # Endpoint binario optimizado para galería adicional de producto (/api/public/media/product/<pid>/gallery/<idx>)
+        if path.startswith('/api/public/media/product/') and '/gallery/' in path:
+            parts = path.split('/')
+            pid = re.sub(r'[^a-zA-Z0-9_\-]', '', parts[5])[:48] if len(parts) > 5 else ''
+            try:
+                gidx = int(parts[7]) if len(parts) > 7 else -1
+            except Exception:
+                gidx = -1
+            conn = get_db()
+            try:
+                prow = conn.execute('SELECT gallery_json FROM products WHERE id = ?', (pid,)).fetchone()
+            finally:
+                conn.close()
+            try:
+                gal = json.loads((prow['gallery_json'] if prow else '[]') or '[]')
+            except Exception:
+                gal = []
+            src = gal[gidx] if (0 <= gidx < len(gal) and isinstance(gal[gidx], str)) else ''
+            m = re.match(r'^data:(image/(?:png|jpeg|jpg|webp));base64,(.+)$', src, re.S)
+            if not m:
+                self.send_json(404, {'error': 'Imagen de galería no disponible'})
+                return
+            etag = f'"{hashlib.sha1(src.encode("ascii", errors="ignore")).hexdigest()[:16]}"'
+            if (self.headers.get('If-None-Match') or '').strip() == etag:
+                self.send_response(304)
+                self.send_security_headers()
+                self.send_header('ETag', etag)
+                self.send_header('Cache-Control', 'public, max-age=86400')
+                self.end_headers()
+                return
+            raw = base64.b64decode(m.group(2))
+            self.send_response(200)
+            self.send_security_headers()
+            self.send_header('Content-Type', m.group(1).replace('jpg', 'jpeg'))
+            self.send_header('ETag', etag)
+            self.send_header('Cache-Control', 'public, max-age=86400')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         # Endpoint binario optimizado con ETag y caché HTTP para imágenes de catálogo
         if path.startswith('/api/public/media/product/'):
             pid = re.sub(r'[^a-zA-Z0-9_]', '', path.split('/')[5][:40])
@@ -3311,6 +3470,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     if img_u.startswith('data:image/'):
                         vtag = hashlib.sha1(img_u.encode('ascii', errors='ignore')).hexdigest()[:10]
                         pd['media_url'] = f"/api/public/media/product/{pd['id']}?v={vtag}"
+                        pd['image_url'] = pd['media_url']
                     else:
                         pd['media_url'] = img_u
                     try:
@@ -3318,7 +3478,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     except Exception:
                         pd['variants'] = []
                     try:
-                        pd['gallery'] = json.loads(pd.get('gallery_json') or '[]')
+                        raw_gal = json.loads(pd.get('gallery_json') or '[]')
+                        pd['gallery'] = [
+                            (f"/api/public/media/product/{pd['id']}/gallery/{gi}?v={hashlib.sha1(g.encode('ascii', errors='ignore')).hexdigest()[:10]}" if isinstance(g, str) and g.startswith('data:image/') else g)
+                            for gi, g in enumerate(raw_gal) if isinstance(g, str) and g
+                        ] if isinstance(raw_gal, list) else []
                     except Exception:
                         pd['gallery'] = []
                     try:
@@ -6101,11 +6265,32 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(404, {'error': 'Producto no encontrado'})
                     return
 
-                img_url = sanitize_image_src(body.get('image_url') or '') if 'image_url' in body else existing['image_url']
+                raw_img_in = str(body.get('image_url') or '') if 'image_url' in body else None
+                if raw_img_in is None or raw_img_in.startswith('/api/public/media/product/'):
+                    img_url = existing['image_url']
+                else:
+                    img_url = sanitize_image_src(raw_img_in)
                 var_json = json.dumps(variants, ensure_ascii=False) if variants is not None else existing['variants_json']
                 if 'gallery' in body and isinstance(body['gallery'], list):
-                    clean_gal = [g for g in (sanitize_image_src(x) for x in body['gallery']) if g][:4]
-                    gal_json = json.dumps(clean_gal, ensure_ascii=False)
+                    try:
+                        ex_gal_list = json.loads(existing['gallery_json'] or '[]')
+                        if not isinstance(ex_gal_list, list):
+                            ex_gal_list = []
+                    except Exception:
+                        ex_gal_list = []
+                    clean_gal = []
+                    for gx in body['gallery']:
+                        gx_s = str(gx or '')
+                        m_ref = re.match(r'^/api/public/media/product/[^/]+/gallery/(\d+)', gx_s)
+                        if m_ref:
+                            gi = int(m_ref.group(1))
+                            if 0 <= gi < len(ex_gal_list):
+                                clean_gal.append(ex_gal_list[gi])
+                        else:
+                            sg = sanitize_image_src(gx_s)
+                            if sg:
+                                clean_gal.append(sg)
+                    gal_json = json.dumps(clean_gal[:4], ensure_ascii=False)
                 else:
                     gal_json = existing['gallery_json'] or '[]'
                 desc_val = (body.get('description') or '').strip()[:600] if 'description' in body else (existing['description'] or '')
