@@ -1526,9 +1526,17 @@ def find_active_coupon(profile_row, raw_code: str):
         coupons = []
     for c in coupons:
         if str(c.get('code') or '').strip().upper() == code and c.get('active', True) is not False:
+            ctype = str(c.get('type') or 'pct').strip().lower()
+            if ctype not in ('pct', 'free_shipping', 'fixed'):
+                ctype = 'pct'
             pct = float(c.get('pct') or 0)
+            amt = float(c.get('amount') or 0)
+            if ctype == 'free_shipping':
+                return {'code': code, 'type': 'free_shipping', 'pct': 0.0, 'amount': 0.0}
+            if ctype == 'fixed' and amt > 0:
+                return {'code': code, 'type': 'fixed', 'pct': 0.0, 'amount': round(amt, 2)}
             if 0 < pct <= 90:
-                return {'code': code, 'pct': pct}
+                return {'code': code, 'type': 'pct', 'pct': pct, 'amount': 0.0}
     return None
 
 
@@ -3676,7 +3684,14 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 mp_tok = decrypt_secret(profile['mp_access_token'], conn)
                 try:
                     raw_coupons = json.loads(profile['coupons_json'] or '[]')
-                    has_coupons = any(float(c.get('pct') or 0) > 0 and c.get('active', True) is not False for c in raw_coupons)
+                    has_coupons = any(
+                        c.get('active', True) is not False and (
+                            str(c.get('type') or 'pct') == 'free_shipping'
+                            or float(c.get('pct') or 0) > 0
+                            or float(c.get('amount') or 0) > 0
+                        )
+                        for c in raw_coupons
+                    )
                 except Exception:
                     has_coupons = False
                 try:
@@ -4769,8 +4784,17 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 cat = (body.get('category') or 'ALL').strip()
                 round_to = max(0, int(body.get('round_to') or 0))
                 apply_cost = bool(body.get('apply_to_cost'))
+                raw_pids = body.get('product_ids') if isinstance(body.get('product_ids'), list) else None
 
-                if cat and cat != 'ALL':
+                if raw_pids is not None:
+                    clean_pids = [str(x).strip()[:64] for x in raw_pids if str(x).strip()]
+                    if not clean_pids:
+                        self.send_json(400, {'error': 'Selecciona al menos un producto para aplicar el ajuste.'})
+                        return
+                    all_u_prods = conn.execute('SELECT id, price, compare_price, wholesale_price, wholesale_tiers_json, cost_price FROM products WHERE user_id = ?', (user['id'],)).fetchall()
+                    pid_set = set(clean_pids)
+                    prods = [p for p in all_u_prods if p['id'] in pid_set]
+                elif cat and cat != 'ALL':
                     prods = conn.execute('SELECT id, price, compare_price, wholesale_price, wholesale_tiers_json, cost_price FROM products WHERE user_id = ? AND category = ?', (user['id'], cat)).fetchall()
                 else:
                     prods = conn.execute('SELECT id, price, compare_price, wholesale_price, wholesale_tiers_json, cost_price FROM products WHERE user_id = ?', (user['id'],)).fetchall()
@@ -4796,7 +4820,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     )
                 conn.commit()
                 updated_prods = conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()
-                self.send_json(200, {'updated_count': len(prods), 'products': [dict(x) for x in updated_prods]})
+                self.send_json(200, {'updated_count': len(prods), 'products': [slim_product_for_client(dict(x)) for x in updated_prods]})
             finally:
                 conn.close()
             return
@@ -5871,10 +5895,20 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                     after_auto = max(0.0, subtotal - discount_amount)
                     coupon_obj = find_active_coupon(profile, body.get('coupon_code') or '')
+                    coupon_free_ship = False
                     if coupon_obj:
-                        c_disc = round(after_auto * (coupon_obj['pct'] / 100.0), 2)
-                        discount_amount = round(discount_amount + c_disc, 2)
-                        disc_parts.append(f"Cupón {coupon_obj['code']} (-{int(coupon_obj['pct'])}%)")
+                        ctype = coupon_obj.get('type') or 'pct'
+                        if ctype == 'free_shipping':
+                            coupon_free_ship = True
+                            disc_parts.append(f"Cupón {coupon_obj['code']} (Envío Gratis)")
+                        elif ctype == 'fixed' and float(coupon_obj.get('amount') or 0) > 0:
+                            c_disc = round(min(after_auto, float(coupon_obj['amount'])), 2)
+                            discount_amount = round(discount_amount + c_disc, 2)
+                            disc_parts.append(f"Cupón {coupon_obj['code']} (-${int(c_disc)})")
+                        elif float(coupon_obj.get('pct') or 0) > 0:
+                            c_disc = round(after_auto * (coupon_obj['pct'] / 100.0), 2)
+                            discount_amount = round(discount_amount + c_disc, 2)
+                            disc_parts.append(f"Cupón {coupon_obj['code']} (-{int(coupon_obj['pct'])}%)")
 
                     after_coupon = max(0.0, subtotal - discount_amount)
                     tr_pct = float(profile['transfer_discount_pct'] or 0) if 'transfer_discount_pct' in profile.keys() else 0.0
@@ -5887,7 +5921,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     net_merchandise = max(0.0, subtotal - discount_amount)
 
                     q_ship = quote_correo_argentino_shipping(profile, conn, delivery_method, cprov, ccp, net_merchandise, total_weight_grams or 20)
-                    shipping_cost = float(q_ship['cost'])
+                    shipping_cost = 0.0 if coupon_free_ship else float(q_ship['cost'])
 
                     tax_rate = max(0.0, float(profile['tax_rate'] or 0))
                     tax_amount = round(net_merchandise * (tax_rate / 100.0), 2) if tax_rate > 0 else 0.0
@@ -6571,9 +6605,19 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     clean_coupons = []
                     for c in body['coupons'][:30]:
                         code_c = re.sub(r'[^A-Z0-9\-_]', '', str(c.get('code') or '').strip().upper())[:24]
+                        ctype_c = str(c.get('type') or 'pct').strip().lower()
+                        if ctype_c not in ('pct', 'free_shipping', 'fixed'):
+                            ctype_c = 'pct'
                         pct_c = max(0.0, min(90.0, float(c.get('pct') or 0)))
-                        if code_c and pct_c > 0:
-                            clean_coupons.append({'code': code_c, 'pct': pct_c, 'active': bool(c.get('active', True))})
+                        amt_c = max(0.0, float(c.get('amount') or 0))
+                        if not code_c:
+                            continue
+                        if ctype_c == 'free_shipping':
+                            clean_coupons.append({'code': code_c, 'type': 'free_shipping', 'pct': 0, 'amount': 0, 'active': bool(c.get('active', True))})
+                        elif ctype_c == 'fixed' and amt_c > 0:
+                            clean_coupons.append({'code': code_c, 'type': 'fixed', 'pct': 0, 'amount': round(amt_c, 2), 'active': bool(c.get('active', True))})
+                        elif pct_c > 0:
+                            clean_coupons.append({'code': code_c, 'type': 'pct', 'pct': pct_c, 'amount': 0, 'active': bool(c.get('active', True))})
                     body['coupons_json'] = json.dumps(clean_coupons, ensure_ascii=False)
 
                 fields = [

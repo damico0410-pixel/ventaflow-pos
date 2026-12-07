@@ -894,7 +894,14 @@
         appliedCoupon = data.coupon;
         if (msgEl) {
           msgEl.className = 'text-xs font-bold text-emerald-700';
-          msgEl.innerText = `🎉 Cupón ${appliedCoupon.code} activado: -${appliedCoupon.pct}% de descuento`;
+          const ctype = appliedCoupon.type || 'pct';
+          if (ctype === 'free_shipping') {
+            msgEl.innerText = `🚚 Cupón ${appliedCoupon.code} activado: ¡ENVÍO GRATIS en toda tu compra!`;
+          } else if (ctype === 'fixed') {
+            msgEl.innerText = `🎉 Cupón ${appliedCoupon.code} activado: -${fmt(appliedCoupon.amount)} de descuento`;
+          } else {
+            msgEl.innerText = `🎉 Cupón ${appliedCoupon.code} activado: -${appliedCoupon.pct}% de descuento`;
+          }
           msgEl.classList.remove('hidden');
         }
         if (clrBtn) clrBtn.classList.remove('hidden');
@@ -1827,12 +1834,23 @@
         discParts.push(`Promo -${autoPct}%`);
       }
 
-      // 2. Código Promocional / Cupón
+      // 2. Código Promocional / Cupón (% OFF, Monto Fijo o Envío Gratis)
       const afterAuto = Math.max(0, subtotal - disc);
-      if (appliedCoupon && Number(appliedCoupon.pct) > 0) {
-        const cAmt = Math.round(afterAuto * (Number(appliedCoupon.pct) / 100) * 100) / 100;
-        disc = Math.round((disc + cAmt) * 100) / 100;
-        discParts.push(`Cupón ${appliedCoupon.code}`);
+      let couponFreeShip = false;
+      if (appliedCoupon) {
+        const ctype = appliedCoupon.type || 'pct';
+        if (ctype === 'free_shipping') {
+          couponFreeShip = true;
+          discParts.push(`Cupón ${appliedCoupon.code} (Envío Gratis)`);
+        } else if (ctype === 'fixed' && Number(appliedCoupon.amount) > 0) {
+          const cAmt = Math.round(Math.min(afterAuto, Number(appliedCoupon.amount)) * 100) / 100;
+          disc = Math.round((disc + cAmt) * 100) / 100;
+          discParts.push(`Cupón ${appliedCoupon.code}`);
+        } else if (Number(appliedCoupon.pct) > 0) {
+          const cAmt = Math.round(afterAuto * (Number(appliedCoupon.pct) / 100) * 100) / 100;
+          disc = Math.round((disc + cAmt) * 100) / 100;
+          discParts.push(`Cupón ${appliedCoupon.code}`);
+        }
       }
 
       // 3. Descuento por Transferencia / Efectivo
@@ -1847,7 +1865,7 @@
       const freeMin = Number(store?.free_shipping_min || 0);
       let ship = 0;
       if (selectedDelivery !== 'pickup') {
-        if (freeMin > 0 && netMerch >= freeMin) {
+        if (couponFreeShip || (freeMin > 0 && netMerch >= freeMin)) {
           ship = 0;
         } else if (liveShippingQuote && Number.isFinite(Number(liveShippingQuote.cost))) {
           ship = Number(liveShippingQuote.cost);
@@ -1890,7 +1908,7 @@
           discRow.classList.add('hidden');
         }
       }
-      const waitingCpQuote = selectedDelivery !== 'pickup' && store?.auto_correo_shipping !== false && t.ship <= 0 && !(Number(store?.free_shipping_min || 0) > 0 && t.netMerch >= Number(store?.free_shipping_min || 0)) && !liveShippingQuote;
+      const waitingCpQuote = selectedDelivery !== 'pickup' && store?.auto_correo_shipping !== false && t.ship <= 0 && !(appliedCoupon && appliedCoupon.type === 'free_shipping') && !(Number(store?.free_shipping_min || 0) > 0 && t.netMerch >= Number(store?.free_shipping_min || 0)) && !liveShippingQuote;
       document.getElementById('drawer-ship').innerText = waitingCpQuote ? 'Según CP' : (t.ship <= 0 ? '¡GRATIS!' : fmt(t.ship));
       const taxRow = document.getElementById('drawer-tax-row');
       if (t.tax > 0) {

@@ -2197,30 +2197,24 @@
     </div>
   </div>
 
-  <!-- MODAL: AJUSTE MASIVO DE PRECIOS POR PORCENTAJE -->
-  <div id="modal-bulk-price" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden no-print">
-    <div class="bg-white w-full max-w-sm rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-purple-100">
+  <!-- MODAL: AJUSTE MASIVO DE PRECIOS POR PORCENTAJE (CON SELECCIÓN DE PRODUCTOS) -->
+  <div id="modal-bulk-price" style="z-index: 9000;" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 hidden no-print" onclick="if(event.target===this) closeBulkPriceModal()">
+    <div style="-webkit-overflow-scrolling: touch;" class="bg-white w-full max-w-lg rounded-[28px] p-4 sm:p-5 shadow-2xl space-y-3 text-xs border border-purple-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-purple-100 pb-2.5">
         <div>
           <h3 class="font-bold text-sm text-slate-900 font-serif">📈 Ajuste Masivo de Precios (%)</h3>
-          <p class="text-[10px] text-slate-500">Actualiza todo tu catálogo o una categoría en 1 segundo</p>
+          <p class="text-[10px] text-slate-500">Elegí el % (+ o -) y tildá exactamente a qué productos aplicarlo</p>
         </div>
         <button onclick="closeBulkPriceModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
-      </div>
-      <div>
-        <label class="font-bold text-slate-700 block mb-1">¿A qué productos aplicar?</label>
-        <select id="bulk-price-category" class="w-full px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-slate-800">
-          <option value="ALL">📦 Todos los productos del catálogo</option>
-        </select>
       </div>
       <div class="grid grid-cols-2 gap-2">
         <div>
           <label class="font-bold text-slate-700 block mb-1">Porcentaje (+ o -) *</label>
-          <input type="number" id="bulk-price-pct" step="any" placeholder="Ej: 10 o -15" class="w-full px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-purple-900">
+          <input type="number" id="bulk-price-pct" oninput="renderBulkPriceProductsList()" step="any" placeholder="Ej: 10 o -15" class="w-full px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-purple-900">
         </div>
         <div>
           <label class="font-bold text-slate-700 block mb-1">Redondear a</label>
-          <select id="bulk-price-round" class="w-full px-2.5 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-slate-700">
+          <select id="bulk-price-round" onchange="renderBulkPriceProductsList()" class="w-full px-2.5 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-slate-700">
             <option value="0">Sin redondeo</option>
             <option value="10">Múltiplos de $10</option>
             <option value="50">Múltiplos de $50</option>
@@ -2232,7 +2226,23 @@
         <input type="checkbox" id="bulk-price-cost" checked>
         <span>Actualizar también el Precio de Costo en el mismo %</span>
       </label>
-      <div class="grid grid-cols-2 gap-2 pt-1">
+      <div class="space-y-2 pt-1 border-t border-purple-100">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <label class="font-extrabold text-slate-800 text-[11px]">¿A qué productos aplicar? (<span id="bp-selected-count" class="text-purple-700">0</span> elegidos)</label>
+          <div class="flex items-center gap-1">
+            <button type="button" onclick="toggleAllBulkPriceProducts(true)" class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold rounded-lg text-[10px]">Todos</button>
+            <button type="button" onclick="toggleAllBulkPriceProducts(false)" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-[10px]">Ninguno</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+          <select id="bulk-price-category" onchange="onBulkPriceCategoryChange()" class="w-full px-2.5 py-1.5 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-slate-800">
+            <option value="ALL">📦 Todas las categorías</option>
+          </select>
+          <input type="text" id="bp-prod-search" oninput="renderBulkPriceProductsList()" placeholder="🔎 Buscar producto..." class="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl">
+        </div>
+        <div id="bp-products-list" class="space-y-1.5 pb-2"></div>
+      </div>
+      <div class="sticky bottom-0 bg-white pt-2 pb-1 border-t border-purple-100 grid grid-cols-2 gap-2">
         <button type="button" onclick="closeBulkPriceModal()" class="py-2.5 border border-purple-200 rounded-xl font-bold text-slate-600">Cancelar</button>
         <button type="button" onclick="submitBulkPriceAdjustment()" class="py-2.5 vf-brand-grad text-white font-extrabold rounded-xl shadow">Aplicar Ahora</button>
       </div>
@@ -2259,19 +2269,26 @@
   </div>
 
   <!-- MODAL: CUPONES PROMOCIONALES DE LA TIENDA WEB -->
-  <div id="modal-coupons" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 hidden no-print">
+  <div id="modal-coupons" style="z-index: 9000;" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 hidden no-print" onclick="if(event.target===this) closeCouponsModal()">
     <div class="bg-white w-full max-w-sm rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-purple-100">
       <div class="flex items-center justify-between border-b border-purple-100 pb-2.5">
         <div>
-          <h3 class="font-bold text-sm text-slate-900 font-serif">🎟️ Cupones de Descuento Web</h3>
-          <p class="text-[10px] text-slate-500">Tus clientes los ingresan en el carrito de tu Tienda Online</p>
+          <h3 class="font-bold text-sm text-slate-900 font-serif">🎟️ Cupones Promocionales Web</h3>
+          <p class="text-[10px] text-slate-500">Crea cupones de % descuento, Envío Gratis o $ monto fijo</p>
         </div>
         <button onclick="closeCouponsModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
-      <div class="flex gap-1.5">
-        <input type="text" id="new-coupon-code" placeholder="Código (ej. HOLA10)" class="flex-1 min-w-0 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-mono font-bold uppercase">
-        <input type="number" id="new-coupon-pct" placeholder="% OFF" min="1" max="90" class="w-20 shrink-0 px-2.5 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-center">
-        <button type="button" onclick="addCouponToList()" class="px-3 py-2 bg-purple-600 text-white font-extrabold rounded-xl shrink-0">+ Crear</button>
+      <div class="space-y-2">
+        <select id="new-coupon-type" onchange="syncNewCouponTypeUI()" class="w-full px-3 py-2 bg-violet-50 border border-violet-200 rounded-xl font-extrabold text-violet-950">
+          <option value="pct">🏷️ Porcentaje de descuento (% OFF)</option>
+          <option value="free_shipping">🚚 Envío Gratis en toda la compra</option>
+          <option value="fixed">💵 Monto fijo de descuento ($ OFF)</option>
+        </select>
+        <div class="flex gap-1.5">
+          <input type="text" id="new-coupon-code" placeholder="Código (ej. ENVIOGRATIS)" class="flex-1 min-w-0 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-mono font-bold uppercase">
+          <input type="number" id="new-coupon-pct" placeholder="% OFF" min="1" max="90" step="any" class="w-24 shrink-0 px-2.5 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-center">
+          <button type="button" onclick="addCouponToList()" class="px-3 py-2 bg-purple-600 text-white font-extrabold rounded-xl shrink-0">+ Crear</button>
+        </div>
       </div>
       <div id="coupons-list-box" class="space-y-1.5 max-h-52 overflow-y-auto"></div>
       <button type="button" onclick="saveCouponsModal()" class="w-full py-3 vf-brand-grad text-white font-extrabold rounded-2xl shadow">Guardar Cupones ✨</button>
@@ -6621,13 +6638,37 @@
       renderGalleryDraft();
     }
 
+    function syncNewCouponTypeUI() {
+      const ctype = document.getElementById('new-coupon-type')?.value || 'pct';
+      const valInp = document.getElementById('new-coupon-pct');
+      const codeInp = document.getElementById('new-coupon-code');
+      if (!valInp) return;
+      if (ctype === 'free_shipping') {
+        valInp.classList.add('hidden');
+        valInp.value = '';
+        if (codeInp) codeInp.placeholder = 'Código (ej. ENVIOGRATIS)';
+      } else if (ctype === 'fixed') {
+        valInp.classList.remove('hidden');
+        valInp.placeholder = '$ OFF';
+        valInp.max = '9999999';
+        if (codeInp) codeInp.placeholder = 'Código (ej. REGALO2000)';
+      } else {
+        valInp.classList.remove('hidden');
+        valInp.placeholder = '% OFF';
+        valInp.max = '90';
+        if (codeInp) codeInp.placeholder = 'Código (ej. HOLA10)';
+      }
+    }
+
     function openCouponsModal() {
       try {
         couponsDraft = JSON.parse(state.profile.coupons_json || '[]');
         if (!Array.isArray(couponsDraft)) couponsDraft = [];
       } catch (e) { couponsDraft = []; }
+      if (document.getElementById('new-coupon-type')) document.getElementById('new-coupon-type').value = 'pct';
       document.getElementById('new-coupon-code').value = '';
       document.getElementById('new-coupon-pct').value = '';
+      syncNewCouponTypeUI();
       renderCouponsList();
       document.getElementById('modal-coupons').classList.remove('hidden');
       lucide.createIcons();
@@ -6640,29 +6681,48 @@
     function renderCouponsList() {
       const box = document.getElementById('coupons-list-box');
       if (!couponsDraft.length) {
-        box.innerHTML = '<p class="text-center text-slate-400 py-4">No tienes cupones activos. Crea uno arriba (ej. HOLA10 con 10%).</p>';
+        box.innerHTML = '<p class="text-center text-slate-400 py-4">No tienes cupones activos. Crea uno arriba (ej. HOLA10 o ENVIOGRATIS).</p>';
         return;
       }
-      box.innerHTML = couponsDraft.map((c, idx) => `
-        <div class="p-2.5 rounded-2xl bg-purple-50/50 border border-purple-100 flex items-center justify-between">
-          <div>
-            <span class="font-mono font-black text-purple-900">${esc(c.code)}</span>
-            <span class="ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-[10px]">-${Number(c.pct)}% OFF</span>
+      box.innerHTML = couponsDraft.map((c, idx) => {
+        const ctype = c.type || 'pct';
+        const badge = ctype === 'free_shipping'
+          ? '<span class="ml-2 px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 font-extrabold text-[10px]">🚚 ENVÍO GRATIS</span>'
+          : (ctype === 'fixed'
+            ? `<span class="ml-2 px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 font-extrabold text-[10px]">-${esc(formatCurrency(c.amount || 0))} OFF</span>`
+            : `<span class="ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-[10px]">-${Number(c.pct)}% OFF</span>`);
+        return `
+          <div class="p-2.5 rounded-2xl bg-purple-50/50 border border-purple-100 flex items-center justify-between">
+            <div>
+              <span class="font-mono font-black text-purple-900">${esc(c.code)}</span>
+              ${badge}
+            </div>
+            <button type="button" onclick="removeCouponItem(${idx})" class="text-rose-600 font-bold px-2">✕</button>
           </div>
-          <button type="button" onclick="removeCouponItem(${idx})" class="text-rose-600 font-bold px-2">✕</button>
-        </div>
-      `).join('');
+        `;
+      }).join('');
     }
 
     function addCouponToList() {
+      const ctype = document.getElementById('new-coupon-type')?.value || 'pct';
       const code = (document.getElementById('new-coupon-code').value || '').trim().toUpperCase().replace(/[^A-Z0-9\-_]/g, '');
-      const pct = parseFloat(document.getElementById('new-coupon-pct').value);
-      if (!code || isNaN(pct) || pct <= 0 || pct > 90) {
-        alert('Ingresa un código (ej. HOLA10) y un porcentaje entre 1% y 90%.');
+      const rawVal = parseFloat(document.getElementById('new-coupon-pct').value);
+      if (!code) {
+        alert('Ingresa un código para el cupón (ej. ENVIOGRATIS o HOLA10).');
         return;
       }
+      let newObj = null;
+      if (ctype === 'free_shipping') {
+        newObj = { code, type: 'free_shipping', pct: 0, amount: 0, active: true };
+      } else if (ctype === 'fixed') {
+        if (isNaN(rawVal) || rawVal <= 0) { alert('Ingresa un monto de descuento mayor a 0.'); return; }
+        newObj = { code, type: 'fixed', pct: 0, amount: rawVal, active: true };
+      } else {
+        if (isNaN(rawVal) || rawVal <= 0 || rawVal > 90) { alert('Ingresa un porcentaje entre 1% y 90%.'); return; }
+        newObj = { code, type: 'pct', pct: rawVal, amount: 0, active: true };
+      }
       couponsDraft = couponsDraft.filter(x => x.code !== code);
-      couponsDraft.unshift({ code, pct, active: true });
+      couponsDraft.unshift(newObj);
       document.getElementById('new-coupon-code').value = '';
       document.getElementById('new-coupon-pct').value = '';
       renderCouponsList();
@@ -7061,14 +7121,91 @@
       } catch (err) { alert(err.message); }
     }
 
+    let bulkPriceSelectedIds = new Set();
+
     function openBulkPriceModal() {
       const sel = document.getElementById('bulk-price-category');
       const cats = [...new Set(state.products.map(p => (p.category || 'General').trim()).filter(Boolean))].sort();
-      sel.innerHTML = `<option value="ALL">📦 Todos los productos (${state.products.length})</option>` +
-        cats.map(c => `<option value="${esc(c)}">🏷️ Solo categoría: ${esc(c)}</option>`).join('');
+      sel.innerHTML = `<option value="ALL">📦 Todas las categorías (${state.products.length})</option>` +
+        cats.map(c => `<option value="${esc(c)}">🏷️ ${esc(c)}</option>`).join('');
       document.getElementById('bulk-price-pct').value = '';
+      if (document.getElementById('bp-prod-search')) document.getElementById('bp-prod-search').value = '';
+      bulkPriceSelectedIds = new Set((state.products || []).map(p => p.id));
+      renderBulkPriceProductsList();
       document.getElementById('modal-bulk-price').classList.remove('hidden');
       lucide.createIcons();
+    }
+
+    function onBulkPriceCategoryChange() {
+      const cat = document.getElementById('bulk-price-category')?.value || 'ALL';
+      bulkPriceSelectedIds = new Set(
+        (state.products || [])
+          .filter(p => cat === 'ALL' || (p.category || 'General').trim() === cat)
+          .map(p => p.id)
+      );
+      renderBulkPriceProductsList();
+    }
+
+    function toggleBulkPriceProduct(pid) {
+      if (bulkPriceSelectedIds.has(pid)) bulkPriceSelectedIds.delete(pid);
+      else bulkPriceSelectedIds.add(pid);
+      renderBulkPriceProductsList();
+    }
+
+    function toggleAllBulkPriceProducts(selectAll) {
+      const cat = document.getElementById('bulk-price-category')?.value || 'ALL';
+      const q = (document.getElementById('bp-prod-search')?.value || '').trim().toLowerCase();
+      (state.products || []).forEach(p => {
+        if (cat !== 'ALL' && (p.category || 'General').trim() !== cat) return;
+        if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q))) return;
+        if (selectAll) bulkPriceSelectedIds.add(p.id);
+        else bulkPriceSelectedIds.delete(p.id);
+      });
+      renderBulkPriceProductsList();
+    }
+
+    function renderBulkPriceProductsList() {
+      const box = document.getElementById('bp-products-list');
+      const cntEl = document.getElementById('bp-selected-count');
+      if (cntEl) cntEl.innerText = String(bulkPriceSelectedIds.size);
+      if (!box) return;
+      const cat = document.getElementById('bulk-price-category')?.value || 'ALL';
+      const q = (document.getElementById('bp-prod-search')?.value || '').trim().toLowerCase();
+      const pct = parseFloat(document.getElementById('bulk-price-pct')?.value);
+      const roundTo = parseInt(document.getElementById('bulk-price-round')?.value || '0') || 0;
+      const hasPct = !isNaN(pct) && pct !== 0;
+
+      const list = (state.products || []).filter(p => {
+        if (cat !== 'ALL' && (p.category || 'General').trim() !== cat) return false;
+        if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q))) return false;
+        return true;
+      });
+      if (!list.length) {
+        box.innerHTML = '<p class="text-center text-slate-400 py-4">No hay productos en este filtro.</p>';
+        return;
+      }
+      box.innerHTML = list.map(p => {
+        const checked = bulkPriceSelectedIds.has(p.id);
+        const curP = Number(p.price || 0);
+        let previewHtml = `<span class="font-bold text-slate-700">${esc(formatCurrency(curP))}</span>`;
+        if (hasPct && checked) {
+          const rawN = Math.max(0, curP * (1 + pct / 100));
+          const newP = roundTo > 1 ? Math.round(rawN / roundTo) * roundTo : Math.round(rawN * 100) / 100;
+          previewHtml = `<span class="text-slate-400 line-through">${esc(formatCurrency(curP))}</span> <span class="font-black ${pct > 0 ? 'text-emerald-700' : 'text-rose-700'}">→ ${esc(formatCurrency(newP))}</span>`;
+        }
+        return `
+          <label class="p-2 rounded-xl border ${checked ? 'bg-purple-50/70 border-purple-300' : 'bg-slate-50 border-slate-200'} flex items-center justify-between gap-2 cursor-pointer">
+            <span class="flex items-center gap-2 min-w-0">
+              <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleBulkPriceProduct('${esc(p.id)}')" class="w-4 h-4 accent-purple-600 shrink-0">
+              <span class="min-w-0">
+                <span class="font-bold text-slate-900 block truncate">${esc(p.name)}</span>
+                <span class="text-[10px] text-slate-400 block truncate">${esc(p.category || 'General')}</span>
+              </span>
+            </span>
+            <span class="text-[11px] shrink-0 text-right">${previewHtml}</span>
+          </label>
+        `;
+      }).join('');
     }
 
     function closeBulkPriceModal() {
@@ -7081,18 +7218,23 @@
         alert('Ingresa un porcentaje válido distinto de 0 (ej. 10 para subir 10%, o -15 para bajar 15%).');
         return;
       }
+      const selectedIds = [...bulkPriceSelectedIds];
+      if (!selectedIds.length) {
+        alert('Tilda al menos un producto al que quieras aplicarle el porcentaje.');
+        return;
+      }
       const category = document.getElementById('bulk-price-category').value;
       const round_to = parseInt(document.getElementById('bulk-price-round').value) || 0;
       const apply_to_cost = !!document.getElementById('bulk-price-cost').checked;
       try {
         const res = await api('/api/products/bulk-price', {
           method: 'POST',
-          body: JSON.stringify({ percent: pct, category, round_to, apply_to_cost })
+          body: JSON.stringify({ percent: pct, category, product_ids: selectedIds, round_to, apply_to_cost })
         });
         if (Array.isArray(res.products)) state.products = res.products;
         closeBulkPriceModal();
         renderCatalogList();
-        alert(`📈 ¡Listo! Se actualizaron los precios de ${res.updated_count} productos.`);
+        showQuickToast(`📈 ¡Listo! Se actualizaron los precios de ${res.updated_count} producto(s).`, '✅');
       } catch (err) {
         alert(err.message);
       }
