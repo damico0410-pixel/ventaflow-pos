@@ -2340,9 +2340,9 @@
   </button>
 
   <!-- MODAL: GESTOR MAYORISTA AUTOMÁTICO (COSTO REAL + % POR ESCALA) -->
-  <div id="modal-wholesale-manager" style="z-index: 9000;" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 hidden no-print" onclick="if(event.target===this) closeWholesaleManagerModal()">
-    <div class="bg-white w-full max-w-lg rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-amber-200 max-h-[92vh] flex flex-col">
-      <div class="flex items-center justify-between border-b border-amber-100 pb-2.5 shrink-0">
+  <div id="modal-wholesale-manager" style="z-index: 9000;" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 hidden no-print" onclick="if(event.target===this) closeWholesaleManagerModal()">
+    <div style="-webkit-overflow-scrolling: touch;" class="bg-white w-full max-w-lg rounded-[28px] p-4 sm:p-5 shadow-2xl space-y-3.5 text-xs border border-amber-200 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-amber-100 pb-2.5">
         <div>
           <h3 class="font-extrabold text-sm text-slate-900 font-serif">📦 Mayoristas Automático (Costo Real + %)</h3>
           <p class="text-[10px] text-slate-500">Define tus escalas de cantidad + % sobre tu costo y elegí a qué productos aplicar cada una</p>
@@ -2351,7 +2351,7 @@
       </div>
 
       <!-- 1. Escalas globales -->
-      <div class="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2 shrink-0">
+      <div class="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <span class="font-extrabold text-amber-950 text-[11px]">1. Escalas (Cant. Mínima → % sumado al Costo Real)</span>
           <button type="button" onclick="addWholesaleRuleRow()" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-lg text-[10px]">+ Escala</button>
@@ -2369,21 +2369,23 @@
       </div>
 
       <!-- 2. Selección de productos y escalas por producto -->
-      <div class="space-y-2 flex-1 min-h-0 flex flex-col">
-        <div class="flex items-center justify-between gap-2 flex-wrap shrink-0">
+      <div class="space-y-2">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <span class="font-extrabold text-slate-800 text-[11px]">2. Elegí productos y qué escalas activar en cada uno:</span>
           <div class="flex items-center gap-1">
             <button type="button" onclick="toggleAllWholesaleProducts(true)" class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold rounded-lg text-[10px]">Todos</button>
             <button type="button" onclick="toggleAllWholesaleProducts(false)" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-[10px]">Ninguno</button>
           </div>
         </div>
-        <input type="text" id="wh-prod-search" oninput="renderWholesaleProductsAssignList()" placeholder="🔎 Buscar producto o categoría..." class="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs shrink-0">
-        <div id="wh-products-assign-list" class="space-y-2 overflow-y-auto flex-1 pr-0.5"></div>
+        <input type="text" id="wh-prod-search" oninput="renderWholesaleProductsAssignList()" placeholder="🔎 Buscar producto o categoría..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+        <div id="wh-products-assign-list" class="space-y-2 pb-2"></div>
       </div>
 
-      <button type="button" onclick="saveAndApplyWholesaleRules()" class="w-full py-3 vf-brand-grad text-white font-extrabold rounded-2xl shadow shrink-0">
-        💾 Guardar Escalas y Calcular Precios Mayoristas
-      </button>
+      <div class="sticky bottom-0 bg-white pt-2 pb-1 border-t border-amber-100">
+        <button type="button" onclick="saveAndApplyWholesaleRules()" class="w-full py-3 vf-brand-grad text-white font-extrabold rounded-2xl shadow">
+          💾 Guardar Escalas y Calcular Precios Mayoristas
+        </button>
+      </div>
     </div>
   </div>
 
