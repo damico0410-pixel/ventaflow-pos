@@ -884,10 +884,11 @@
         return false;
       }
       try {
+        const curSub = cart.reduce((s, i) => s + getEffectiveUnitPrice(i) * i.quantity, 0);
         const resp = await fetch(`/api/public/store/${encodeURIComponent(store.slug)}/validate-coupon`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ code: raw })
+          body: JSON.stringify({ code: raw, subtotal: curSub })
         });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || 'Cupón inválido');
@@ -1854,22 +1855,32 @@
         discParts.push(`Promo -${autoPct}%`);
       }
 
-      // 2. Código Promocional / Cupón (% OFF, Monto Fijo o Envío Gratis)
+      // 2. Código Promocional / Cupón (% OFF, Monto Fijo o Envío Gratis, respetando monto mínimo)
       const afterAuto = Math.max(0, subtotal - disc);
       let couponFreeShip = false;
       if (appliedCoupon) {
-        const ctype = appliedCoupon.type || 'pct';
-        if (ctype === 'free_shipping') {
-          couponFreeShip = true;
-          discParts.push(`Cupón ${appliedCoupon.code} (Envío Gratis)`);
-        } else if (ctype === 'fixed' && Number(appliedCoupon.amount) > 0) {
-          const cAmt = Math.round(Math.min(afterAuto, Number(appliedCoupon.amount)) * 100) / 100;
-          disc = Math.round((disc + cAmt) * 100) / 100;
-          discParts.push(`Cupón ${appliedCoupon.code}`);
-        } else if (Number(appliedCoupon.pct) > 0) {
-          const cAmt = Math.round(afterAuto * (Number(appliedCoupon.pct) / 100) * 100) / 100;
-          disc = Math.round((disc + cAmt) * 100) / 100;
-          discParts.push(`Cupón ${appliedCoupon.code}`);
+        const minReq = Number(appliedCoupon.min_amount || 0);
+        if (minReq > 0 && afterAuto < minReq) {
+          const msgEl = document.getElementById('co-coupon-msg');
+          if (msgEl) {
+            msgEl.className = 'text-xs font-bold text-amber-700';
+            msgEl.innerText = `⏳ Agrega ${fmt(minReq - afterAuto)} más para activar el cupón ${appliedCoupon.code} (mín. ${fmt(minReq)})`;
+            msgEl.classList.remove('hidden');
+          }
+        } else {
+          const ctype = appliedCoupon.type || 'pct';
+          if (ctype === 'free_shipping') {
+            couponFreeShip = true;
+            discParts.push(`Cupón ${appliedCoupon.code} (Envío Gratis)`);
+          } else if (ctype === 'fixed' && Number(appliedCoupon.amount) > 0) {
+            const cAmt = Math.round(Math.min(afterAuto, Number(appliedCoupon.amount)) * 100) / 100;
+            disc = Math.round((disc + cAmt) * 100) / 100;
+            discParts.push(`Cupón ${appliedCoupon.code}`);
+          } else if (Number(appliedCoupon.pct) > 0) {
+            const cAmt = Math.round(afterAuto * (Number(appliedCoupon.pct) / 100) * 100) / 100;
+            disc = Math.round((disc + cAmt) * 100) / 100;
+            discParts.push(`Cupón ${appliedCoupon.code}`);
+          }
         }
       }
 

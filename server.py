@@ -1560,12 +1560,13 @@ def find_active_coupon(profile_row, raw_code: str):
                 ctype = 'pct'
             pct = float(c.get('pct') or 0)
             amt = float(c.get('amount') or 0)
+            min_amt = round(max(0.0, float(c.get('min_amount') or 0)), 2)
             if ctype == 'free_shipping':
-                return {'code': code, 'type': 'free_shipping', 'pct': 0.0, 'amount': 0.0}
+                return {'code': code, 'type': 'free_shipping', 'pct': 0.0, 'amount': 0.0, 'min_amount': min_amt}
             if ctype == 'fixed' and amt > 0:
-                return {'code': code, 'type': 'fixed', 'pct': 0.0, 'amount': round(amt, 2)}
+                return {'code': code, 'type': 'fixed', 'pct': 0.0, 'amount': round(amt, 2), 'min_amount': min_amt}
             if 0 < pct <= 90:
-                return {'code': code, 'type': 'pct', 'pct': pct, 'amount': 0.0}
+                return {'code': code, 'type': 'pct', 'pct': pct, 'amount': 0.0, 'min_amount': min_amt}
     return None
 
 
@@ -5798,6 +5799,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if not found:
                     self.send_json(400, {'error': 'Cupón inválido o vencido.'})
                     return
+                min_req = float(found.get('min_amount') or 0)
+                if min_req > 0 and body.get('subtotal') is not None:
+                    sub_in = float(body.get('subtotal') or 0)
+                    if sub_in < min_req:
+                        sym = (profile['currency_symbol'] or '$') if profile else '$'
+                        self.send_json(400, {'error': f"Este cupón requiere una compra mínima de {sym} {min_req:,.0f}."})
+                        return
                 self.send_json(200, {'coupon': found})
             finally:
                 conn.close()
@@ -5970,7 +5978,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     after_auto = max(0.0, subtotal - discount_amount)
                     coupon_obj = find_active_coupon(profile, body.get('coupon_code') or '')
                     coupon_free_ship = False
-                    if coupon_obj:
+                    if coupon_obj and (float(coupon_obj.get('min_amount') or 0) <= 0 or after_auto >= float(coupon_obj.get('min_amount') or 0)):
                         ctype = coupon_obj.get('type') or 'pct'
                         if ctype == 'free_shipping':
                             coupon_free_ship = True
@@ -6684,14 +6692,15 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                             ctype_c = 'pct'
                         pct_c = max(0.0, min(90.0, float(c.get('pct') or 0)))
                         amt_c = max(0.0, float(c.get('amount') or 0))
+                        min_c = round(max(0.0, float(c.get('min_amount') or 0)), 2)
                         if not code_c:
                             continue
                         if ctype_c == 'free_shipping':
-                            clean_coupons.append({'code': code_c, 'type': 'free_shipping', 'pct': 0, 'amount': 0, 'active': bool(c.get('active', True))})
+                            clean_coupons.append({'code': code_c, 'type': 'free_shipping', 'pct': 0, 'amount': 0, 'min_amount': min_c, 'active': bool(c.get('active', True))})
                         elif ctype_c == 'fixed' and amt_c > 0:
-                            clean_coupons.append({'code': code_c, 'type': 'fixed', 'pct': 0, 'amount': round(amt_c, 2), 'active': bool(c.get('active', True))})
+                            clean_coupons.append({'code': code_c, 'type': 'fixed', 'pct': 0, 'amount': round(amt_c, 2), 'min_amount': min_c, 'active': bool(c.get('active', True))})
                         elif pct_c > 0:
-                            clean_coupons.append({'code': code_c, 'type': 'pct', 'pct': pct_c, 'amount': 0, 'active': bool(c.get('active', True))})
+                            clean_coupons.append({'code': code_c, 'type': 'pct', 'pct': pct_c, 'amount': 0, 'min_amount': min_c, 'active': bool(c.get('active', True))})
                     body['coupons_json'] = json.dumps(clean_coupons, ensure_ascii=False)
 
                 fields = [

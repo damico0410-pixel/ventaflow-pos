@@ -2307,7 +2307,10 @@
         <div class="flex gap-1.5">
           <input type="text" id="new-coupon-code" placeholder="Código (ej. ENVIOGRATIS)" class="flex-1 min-w-0 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-mono font-bold uppercase">
           <input type="number" id="new-coupon-pct" placeholder="% OFF" min="1" max="90" step="any" class="w-24 shrink-0 px-2.5 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-center">
-          <button type="button" onclick="addCouponToList()" class="px-3 py-2 bg-purple-600 text-white font-extrabold rounded-xl shrink-0">+ Crear</button>
+        </div>
+        <div class="flex gap-1.5">
+          <input type="number" id="new-coupon-min" placeholder="Compra mín. $ (opc., 0 = sin mín.)" min="0" step="any" class="flex-1 min-w-0 px-3 py-2 bg-amber-50/50 border border-amber-200 rounded-xl font-bold text-amber-950">
+          <button type="button" onclick="addCouponToList()" class="px-4 py-2 bg-purple-600 text-white font-extrabold rounded-xl shrink-0">+ Crear</button>
         </div>
       </div>
       <div id="coupons-list-box" class="space-y-1.5 max-h-52 overflow-y-auto"></div>
@@ -6708,6 +6711,7 @@
       if (document.getElementById('new-coupon-type')) document.getElementById('new-coupon-type').value = 'pct';
       document.getElementById('new-coupon-code').value = '';
       document.getElementById('new-coupon-pct').value = '';
+      if (document.getElementById('new-coupon-min')) document.getElementById('new-coupon-min').value = '';
       syncNewCouponTypeUI();
       renderCouponsList();
       document.getElementById('modal-coupons').classList.remove('hidden');
@@ -6731,13 +6735,16 @@
           : (ctype === 'fixed'
             ? `<span class="ml-2 px-2 py-0.5 rounded-full bg-violet-100 text-violet-900 font-extrabold text-[10px]">-${esc(formatCurrency(c.amount || 0))} OFF</span>`
             : `<span class="ml-2 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-[10px]">-${Number(c.pct)}% OFF</span>`);
+        const minBadge = Number(c.min_amount || 0) > 0
+          ? `<span class="ml-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px]">Mín. ${esc(formatCurrency(c.min_amount))}</span>`
+          : '';
         return `
-          <div class="p-2.5 rounded-2xl bg-purple-50/50 border border-purple-100 flex items-center justify-between">
-            <div>
+          <div class="p-2.5 rounded-2xl bg-purple-50/50 border border-purple-100 flex items-center justify-between gap-2">
+            <div class="flex items-center flex-wrap gap-y-1">
               <span class="font-mono font-black text-purple-900">${esc(c.code)}</span>
-              ${badge}
+              ${badge}${minBadge}
             </div>
-            <button type="button" onclick="removeCouponItem(${idx})" class="text-rose-600 font-bold px-2">✕</button>
+            <button type="button" onclick="removeCouponItem(${idx})" class="text-rose-600 font-bold px-2 shrink-0">✕</button>
           </div>
         `;
       }).join('');
@@ -6747,24 +6754,26 @@
       const ctype = document.getElementById('new-coupon-type')?.value || 'pct';
       const code = (document.getElementById('new-coupon-code').value || '').trim().toUpperCase().replace(/[^A-Z0-9\-_]/g, '');
       const rawVal = parseFloat(document.getElementById('new-coupon-pct').value);
+      const minAmount = Math.max(0, parseFloat(document.getElementById('new-coupon-min')?.value) || 0);
       if (!code) {
         alert('Ingresa un código para el cupón (ej. ENVIOGRATIS o HOLA10).');
         return;
       }
       let newObj = null;
       if (ctype === 'free_shipping') {
-        newObj = { code, type: 'free_shipping', pct: 0, amount: 0, active: true };
+        newObj = { code, type: 'free_shipping', pct: 0, amount: 0, min_amount: minAmount, active: true };
       } else if (ctype === 'fixed') {
         if (isNaN(rawVal) || rawVal <= 0) { alert('Ingresa un monto de descuento mayor a 0.'); return; }
-        newObj = { code, type: 'fixed', pct: 0, amount: rawVal, active: true };
+        newObj = { code, type: 'fixed', pct: 0, amount: rawVal, min_amount: minAmount, active: true };
       } else {
         if (isNaN(rawVal) || rawVal <= 0 || rawVal > 90) { alert('Ingresa un porcentaje entre 1% y 90%.'); return; }
-        newObj = { code, type: 'pct', pct: rawVal, amount: 0, active: true };
+        newObj = { code, type: 'pct', pct: rawVal, amount: 0, min_amount: minAmount, active: true };
       }
       couponsDraft = couponsDraft.filter(x => x.code !== code);
       couponsDraft.unshift(newObj);
       document.getElementById('new-coupon-code').value = '';
       document.getElementById('new-coupon-pct').value = '';
+      if (document.getElementById('new-coupon-min')) document.getElementById('new-coupon-min').value = '';
       renderCouponsList();
     }
 
