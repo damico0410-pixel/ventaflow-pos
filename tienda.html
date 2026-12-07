@@ -411,7 +411,7 @@
             </div>
             <div>
               <label class="text-xs font-semibold text-slate-600 block mb-1">WhatsApp (con cód. de área) *</label>
-              <input type="tel" id="co-phone" required maxlength="35" placeholder="Ej: 11 4455 6677" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-medium focus:outline-none focus:border-slate-500">
+              <input type="tel" id="co-phone" required onblur="captureAbandonedCartPing()" maxlength="35" placeholder="Ej: 11 4455 6677" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-medium focus:outline-none focus:border-slate-500">
             </div>
           </div>
 
@@ -1943,6 +1943,28 @@
         navigator.clipboard.writeText(alias).catch(() => {});
         showBuyerToast('Alias / CBU copiado al portapapeles', '📋');
       }
+    }
+
+    let _lastAbandonedSig = '';
+    function captureAbandonedCartPing() {
+      if (!storeSlug || !cart.length) return;
+      const phone = (document.getElementById('co-phone')?.value || '').replace(/\D/g, '');
+      const name = (document.getElementById('co-name')?.value || '').trim();
+      if (phone.length < 7) return;
+      const t = computeTotals();
+      const sig = `${phone}:${cart.length}:${t.total}`;
+      if (sig === _lastAbandonedSig) return;
+      _lastAbandonedSig = sig;
+      fetch(`/api/public/store/${encodeURIComponent(storeSlug)}/abandoned-cart`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customer_name: name,
+          customer_phone: phone,
+          items: cart.map(i => ({ name: i.name, quantity: i.quantity })),
+          total: t.total
+        })
+      }).catch(() => {});
     }
 
     async function submitPublicOrder(e) {

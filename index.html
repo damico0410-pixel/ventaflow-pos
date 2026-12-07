@@ -763,6 +763,9 @@
           <button type="button" onclick="openBulkPriceModal()" class="py-2.5 px-2 bg-amber-50 hover:bg-amber-100 text-amber-950 font-extrabold rounded-2xl border border-amber-200 flex items-center justify-center gap-1 text-[11px] truncate">
             <span>📈 Precios %</span>
           </button>
+          <button type="button" onclick="openCsvImportModal()" class="py-2.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-extrabold rounded-2xl border border-emerald-200 flex items-center justify-center gap-1 text-[11px] truncate">
+            <span>📥 Excel/CSV</span>
+          </button>
           <button type="button" onclick="loadSampleProducts()" class="col-span-2 sm:col-span-1 py-2.5 px-2 bg-purple-100 hover:bg-purple-200 text-purple-800 font-bold rounded-2xl border border-purple-200 flex items-center justify-center gap-1 text-[11px] truncate">
             <span>✨ Ejemplos</span>
           </button>
@@ -873,6 +876,15 @@
               <span id="audit-ops-avg-hours" class="text-sm font-black text-amber-900">—</span>
             </div>
           </div>
+        </div>
+
+        <!-- Recuperador de Carritos Abandonados -->
+        <div class="bg-white rounded-3xl p-4 shadow-sm border border-amber-200 space-y-2.5">
+          <div class="flex items-center justify-between border-b border-amber-50 pb-2">
+            <span class="font-bold text-slate-800 uppercase tracking-wide text-[11px]">🛒 Carritos Abandonados (Recuperar por WhatsApp)</span>
+            <span id="audit-abandoned-count" class="text-[10px] font-black text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full">0</span>
+          </div>
+          <div id="audit-abandoned-list" class="space-y-2"></div>
         </div>
 
         <!-- Balance Histórico Acumulado -->
@@ -2310,6 +2322,29 @@
     <span id="offline-sync-pill-text">Sin conexión</span>
   </button>
 
+  <!-- MODAL: IMPORTAR / EXPORTAR CATÁLOGO CSV (EXCEL) -->
+  <div id="modal-csv-import" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden no-print" onclick="if(event.target===this) closeCsvImportModal()">
+    <div class="bg-white w-full max-w-md rounded-[28px] p-5 shadow-2xl space-y-3.5 text-xs border border-emerald-200">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+        <div>
+          <h3 class="font-extrabold text-sm text-slate-900">📥 Importar / Exportar Catálogo Excel (.CSV)</h3>
+          <p class="text-[10px] text-slate-500">Carga o actualiza precios y stock masivamente desde una planilla</p>
+        </div>
+        <button type="button" onclick="closeCsvImportModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-[11px] space-y-1.5">
+        <p class="font-bold text-slate-800">Columnas soportadas (separadas por coma o punto y coma):</p>
+        <p class="font-mono text-[10px] text-slate-600 break-all">Nombre;Categoria;Subcategoria;Precio;Costo;Stock;Peso_g;Codigo;Mayorista_Min;Mayorista_Precio</p>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" onclick="exportCatalogCSV()" class="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-2xl text-[11px]">📤 Descargar Catálogo .CSV</button>
+        <button type="button" onclick="document.getElementById('csv-import-file').click()" class="py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-2xl text-[11px]">📥 Subir Archivo .CSV</button>
+        <input type="file" id="csv-import-file" accept=".csv,text/csv" class="hidden" onchange="handleCatalogCsvFile(event)">
+      </div>
+      <p id="csv-import-status" class="hidden text-center font-bold text-emerald-700 text-[11px]"></p>
+    </div>
+  </div>
+
   <!-- MODAL: LISTA DE ESPERA DE PRODUCTO AGOTADO -->
   <div id="modal-waitlist" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden no-print" onclick="if(event.target===this) closeWaitlistModal()">
     <div class="bg-white w-full max-w-md rounded-[28px] p-5 shadow-2xl space-y-3 text-xs border border-amber-200">
@@ -2575,6 +2610,7 @@
       orders: [],
       expenses: [],
       waitlist: [],
+      abandonedCarts: [],
       currentCart: [],
       activeDiscount: null,
       initialPaymentStatus: 'pending',
@@ -3096,6 +3132,7 @@
       state.orders = boot.orders || [];
       state.expenses = boot.expenses || [];
       state.waitlist = boot.waitlist || [];
+      state.abandonedCarts = boot.abandoned_carts || [];
       setTimeout(() => flushOfflineDispatchQueue(false), 1200);
       const isStaff = (boot.scope === 'staff' || currentUser.scope === 'staff') && currentUser.role !== 'admin';
       currentUser.scope = isStaff ? 'staff' : 'owner';
@@ -5864,6 +5901,86 @@
       }
     }
 
+    function openCsvImportModal() {
+      const st = document.getElementById('csv-import-status');
+      if (st) { st.innerText = ''; st.classList.add('hidden'); }
+      const inp = document.getElementById('csv-import-file');
+      if (inp) inp.value = '';
+      document.getElementById('modal-csv-import').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeCsvImportModal() {
+      document.getElementById('modal-csv-import').classList.add('hidden');
+    }
+
+    function exportCatalogCSV() {
+      const headers = ['Nombre', 'Categoria', 'Subcategoria', 'Precio', 'Costo', 'Stock', 'Peso_g', 'Codigo', 'Mayorista_Min', 'Mayorista_Precio'];
+      const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = (state.products || []).map(p => [
+        p.name, p.category || 'General', p.subcategory || '', p.price || 0, p.cost_price || 0,
+        p.stock || 0, p.weight_grams || 500, p.barcode || '', p.wholesale_min_qty || 0, p.wholesale_price || 0
+      ].map(escCsv).join(';'));
+      const csv = '\uFEFF' + headers.join(';') + '\r\n' + rows.join('\r\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `Catalogo_${(state.profile?.slug || 'ventaflow')}.csv`;
+      a.click();
+      showQuickToast('Catálogo .CSV descargado', '📤');
+    }
+
+    function handleCatalogCsvFile(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async ev => {
+        const text = String(ev.target?.result || '').replace(/^\uFEFF/, '');
+        const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        if (lines.length < 2) { alert('El archivo CSV está vacío o no tiene filas de datos.'); return; }
+        const sep = lines[0].includes(';') ? ';' : ',';
+        const parseLine = ln => ln.split(sep).map(c => c.trim().replace(/^"|"$/g, '').replace(/""/g, '"'));
+        const items = [];
+        for (let i = 1; i < lines.length; i++) {
+          const cols = parseLine(lines[i]);
+          if (!cols[0]) continue;
+          items.push({
+            name: cols[0],
+            category: cols[1] || 'General',
+            subcategory: cols[2] || '',
+            price: parseFloat((cols[3] || '0').replace(',', '.')) || 0,
+            cost_price: parseFloat((cols[4] || '0').replace(',', '.')) || 0,
+            stock: parseInt(cols[5]) || 0,
+            weight_grams: parseInt(cols[6]) || 500,
+            barcode: cols[7] || '',
+            wholesale_min_qty: parseInt(cols[8]) || 0,
+            wholesale_price: parseFloat((cols[9] || '0').replace(',', '.')) || 0
+          });
+        }
+        try {
+          const res = await api('/api/products/bulk-import', { method: 'POST', body: JSON.stringify({ items }) });
+          state.products = res.products || state.products;
+          renderCatalogList();
+          const st = document.getElementById('csv-import-status');
+          if (st) {
+            st.innerText = `✅ Importación lista: ${res.created || 0} nuevos, ${res.updated || 0} actualizados.`;
+            st.classList.remove('hidden');
+          }
+          showQuickToast(`CSV importado (${res.created} nuevos, ${res.updated} act.)`, '📥');
+        } catch (err) { alert(err.message); }
+      };
+      reader.readAsText(file, 'utf-8');
+    }
+
+    async function removeAbandonedCart(aid) {
+      try {
+        await api(`/api/abandoned-carts/${encodeURIComponent(aid)}`, { method: 'DELETE' });
+        state.abandonedCarts = (state.abandonedCarts || []).filter(x => x.id !== aid);
+        renderAuditModule();
+        showQuickToast('Carrito marcado como gestionado', '✅');
+      } catch (err) { alert(err.message); }
+    }
+
     function openCategoriesModal() {
       const box = document.getElementById('categories-manager-list');
       const tree = getMergedCategoryTree();
@@ -6854,6 +6971,34 @@
       if (document.getElementById('audit-ops-ca-rate')) document.getElementById('audit-ops-ca-rate').innerText = `${caRate}%`;
       if (document.getElementById('audit-ops-avg-hours')) document.getElementById('audit-ops-avg-hours').innerText = avgLabel;
       if (document.getElementById('audit-ops-waitlist-total')) document.getElementById('audit-ops-waitlist-total').innerText = `🔔 ${(state.waitlist || []).length} en lista de espera`;
+
+      // Render Carritos Abandonados
+      const abList = state.abandonedCarts || [];
+      const abCnt = document.getElementById('audit-abandoned-count');
+      const abBox = document.getElementById('audit-abandoned-list');
+      if (abCnt) abCnt.innerText = String(abList.length);
+      if (abBox) {
+        const storeUrl = state.profile.slug ? `${location.origin}/tienda/${encodeURIComponent(state.profile.slug)}` : location.origin;
+        abBox.innerHTML = abList.length ? abList.map(a => {
+          let itArr = [];
+          try { itArr = JSON.parse(a.items_json || '[]'); } catch {}
+          const summary = itArr.map(i => `${i.qty || 1}x ${i.name}`).join(', ').slice(0, 90);
+          const cleanPh = String(a.customer_phone || '').replace(/\D/g, '');
+          const waMsg = encodeURIComponent(`¡Hola ${a.customer_name || ''}! Vimos que te quedaron productos en el carrito de ${state.profile.name || 'nuestra tienda'} (${summary}). ¿Te ayudamos a finalizar tu pedido? Te dejamos el link directo: ${storeUrl}`);
+          return `
+            <div class="p-2.5 rounded-2xl bg-amber-50/60 border border-amber-200 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="font-bold text-slate-900 truncate">${esc(a.customer_name || 'Cliente')} · <span class="font-mono text-[10px]">${esc(cleanPh)}</span></p>
+                <p class="text-[10px] text-slate-600 truncate">${esc(summary)} — <strong>${esc(formatCurrency(a.total || 0))}</strong></p>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <a href="https://wa.me/${cleanPh}?text=${waMsg}" target="_blank" rel="noopener" class="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl text-[10px]">📲 Recuperar</a>
+                <button type="button" onclick="removeAbandonedCart('${esc(a.id)}')" class="px-2 py-1.5 bg-white hover:bg-rose-50 border border-slate-200 text-slate-600 font-bold rounded-xl text-[10px]">✓</button>
+              </div>
+            </div>
+          `;
+        }).join('') : '<p class="text-[11px] text-slate-400 text-center py-2">Sin carritos abandonados pendientes 🎉</p>';
+      }
 
       // Top 5 Productos Más Rentables
       const topBox = document.getElementById('audit-top-products');

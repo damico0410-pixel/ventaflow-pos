@@ -927,6 +927,17 @@ def init_db():
             created_at TEXT NOT NULL,
             FOREIGN KEY (user_id) REFERENCES users(id)
         );
+
+        CREATE TABLE IF NOT EXISTS abandoned_carts (
+            id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            customer_name TEXT DEFAULT '',
+            customer_phone TEXT NOT NULL,
+            items_json TEXT NOT NULL,
+            total REAL DEFAULT 0,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        );
     ''')
     conn.commit()
 
@@ -1019,6 +1030,7 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_products_user_cat ON products (user_id, category)",
         "CREATE INDEX IF NOT EXISTS idx_customers_user_phone ON customers (user_id, phone)",
         "CREATE INDEX IF NOT EXISTS idx_waitlist_user_prod ON stock_waitlist (user_id, product_id)",
+        "CREATE INDEX IF NOT EXISTS idx_abandoned_user ON abandoned_carts (user_id, updated_at DESC)",
         "CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions (token)",
     ]
     for idx_sql in db_indexes:
@@ -2917,12 +2929,14 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 orders = conn.execute('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 300', (user['id'],)).fetchall()
                 expenses = conn.execute('SELECT * FROM expenses WHERE user_id = ? ORDER BY expense_date DESC, created_at DESC LIMIT 300', (user['id'],)).fetchall()
                 waitlist_rows = conn.execute('SELECT * FROM stock_waitlist WHERE user_id = ? ORDER BY created_at DESC LIMIT 200', (user['id'],)).fetchall()
+                abandoned_rows = conn.execute('SELECT * FROM abandoned_carts WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100', (user['id'],)).fetchall()
 
                 prof_dict = sanitize_profile_for_client(profile, conn, is_staff=is_staff)
                 prods_list = [slim_product_for_client(dict(p)) for p in products]
                 orders_list = [slim_order_for_client(dict(o), conn) for o in orders]
                 expenses_list = [dict(e) for e in expenses]
                 waitlist_list = [dict(w) for w in waitlist_rows]
+                abandoned_list = [dict(a) for a in abandoned_rows]
 
                 if is_staff:
                     for p in prods_list:
@@ -2939,7 +2953,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'customers': [dict(c) for c in customers],
                     'orders': orders_list,
                     'expenses': expenses_list,
-                    'waitlist': waitlist_list
+                    'waitlist': waitlist_list,
+                    'abandoned_carts': abandoned_list
                 })
             finally:
                 conn.close()
@@ -4464,6 +4479,69 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == '/api/products/bulk-import':
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn, owner_only=True)
+                if not user:
+                    return
+                rows_in = body.get('items') if isinstance(body.get('items'), list) else []
+                if not rows_in:
+                    self.send_json(400, {'error': 'No se encontraron productos válidos en el archivo CSV.'})
+                    return
+                created = 0
+                updated = 0
+                now_iso = utc_now().isoformat()
+                for row in rows_in[:300]:
+                    if not isinstance(row, dict):
+                        continue
+                    pname = str(row.get('name') or '').strip()[:140]
+                    if not pname:
+                        continue
+                    try:
+                        pprice = max(0.0, float(row.get('price') or 0))
+                        pcost = max(0.0, float(row.get('cost_price') or 0))
+                        pstock = max(0, int(float(row.get('stock') or 0)))
+                        pweight = max(10, min(50000, int(float(row.get('weight_grams') or 500))))
+                        w_min = max(0, int(float(row.get('wholesale_min_qty') or 0)))
+                        w_pr = max(0.0, float(row.get('wholesale_price') or 0))
+                    except Exception:
+                        continue
+                    pcat = (str(row.get('category') or 'General').strip()[:60]) or 'General'
+                    psub = str(row.get('subcategory') or '').strip()[:60]
+                    pbar = str(row.get('barcode') or '').strip()[:64]
+                    wt_tiers, wt_min, wt_pr = sanitize_wholesale_tiers([], w_min, w_pr)
+                    ex = None
+                    if pbar:
+                        ex = conn.execute('SELECT id FROM products WHERE user_id = ? AND barcode = ?', (user['id'], pbar)).fetchone()
+                    if not ex:
+                        ex = conn.execute('SELECT id FROM products WHERE user_id = ? AND lower(trim(name)) = ?', (user['id'], pname.lower())).fetchone()
+                    if ex:
+                        conn.execute(
+                            '''UPDATE products
+                               SET price = ?, cost_price = ?, stock = ?, category = ?, subcategory = ?, weight_grams = ?,
+                                   wholesale_min_qty = CASE WHEN ? > 0 THEN ? ELSE wholesale_min_qty END,
+                                   wholesale_price = CASE WHEN ? > 0 THEN ? ELSE wholesale_price END,
+                                   wholesale_tiers_json = CASE WHEN ? > 0 THEN ? ELSE wholesale_tiers_json END
+                               WHERE id = ? AND user_id = ?''',
+                            (pprice, pcost, pstock, pcat, psub, pweight, wt_min, wt_min, wt_pr, wt_pr, wt_pr, json.dumps(wt_tiers, ensure_ascii=False), ex['id'], user['id'])
+                        )
+                        updated += 1
+                    else:
+                        pid = 'prod_' + secrets.token_hex(6)
+                        conn.execute(
+                            '''INSERT INTO products (id, user_id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, cost_price, category, subcategory, weight_grams, stock, min_stock, barcode, sku, image_url, gallery_json, variants_json, created_at)
+                               VALUES (?, ?, ?, '', ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 3, ?, ?, '', '[]', '[]', ?)''',
+                            (pid, user['id'], pname, pprice, wt_min, wt_pr, json.dumps(wt_tiers, ensure_ascii=False), pcost, pcat, psub, pweight, pstock, pbar, pbar, now_iso)
+                        )
+                        created += 1
+                conn.commit()
+                all_p = conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()
+                self.send_json(200, {'ok': True, 'created': created, 'updated': updated, 'products': [slim_product_for_client(dict(x)) for x in all_p]})
+            finally:
+                conn.close()
+            return
+
         if path == '/api/products/bulk-price':
             conn = get_db()
             try:
@@ -5282,6 +5360,44 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path.startswith('/api/public/store/') and path.endswith('/abandoned-cart'):
+            if not SHIELD.check_rate('pub_abandoned', ip, limit=20, window_sec=300):
+                self.send_json(429, {'error': 'Demasiadas solicitudes.'})
+                return
+            slug = re.sub(r'[^a-z0-9\-]', '', path.split('/')[4].strip().lower())[:64]
+            cphone = re.sub(r'\D', '', str(body.get('customer_phone') or ''))[:30]
+            cname = str(body.get('customer_name') or '').strip()[:80]
+            items = body.get('items') if isinstance(body.get('items'), list) else []
+            tot = max(0.0, float(body.get('total') or 0))
+            if len(cphone) < 7 or not items:
+                self.send_json(400, {'error': 'Datos incompletos'})
+                return
+            conn = get_db()
+            try:
+                profile = conn.execute('SELECT user_id FROM store_profiles WHERE lower(slug) = ?', (slug,)).fetchone()
+                if not profile:
+                    self.send_json(404, {'error': 'Tienda no encontrada'})
+                    return
+                slim_items = [{'name': str(i.get('name') or '')[:80], 'qty': max(1, int(i.get('quantity') or i.get('qty') or 1))} for i in items[:25] if isinstance(i, dict)]
+                now_iso = utc_now().isoformat()
+                ex = conn.execute('SELECT id FROM abandoned_carts WHERE user_id = ? AND customer_phone = ?', (profile['user_id'], cphone)).fetchone()
+                if ex:
+                    conn.execute(
+                        'UPDATE abandoned_carts SET customer_name = ?, items_json = ?, total = ?, updated_at = ? WHERE id = ?',
+                        (cname, json.dumps(slim_items, ensure_ascii=False), tot, now_iso, ex['id'])
+                    )
+                else:
+                    aid = 'ab_' + secrets.token_hex(6)
+                    conn.execute(
+                        'INSERT INTO abandoned_carts (id, user_id, customer_name, customer_phone, items_json, total, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                        (aid, profile['user_id'], cname, cphone, json.dumps(slim_items, ensure_ascii=False), tot, now_iso)
+                    )
+                conn.commit()
+                self.send_json(200, {'ok': True})
+            finally:
+                conn.close()
+            return
+
         if path.startswith('/api/public/store/') and path.endswith('/waitlist'):
             if not SHIELD.check_rate('pub_waitlist', ip, limit=10, window_sec=300):
                 self.send_json(429, {'error': 'Demasiados intentos. Aguarda unos minutos.'})
@@ -5590,6 +5706,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     )
                     conn.execute('UPDATE store_profiles SET next_folio_number = ? WHERE user_id = ?', (folio_num + 1, owner['id']))
                     upsert_customer_record(conn, owner['id'], cname, cphone, caddr, 'Tienda Web', ccp, ccity, cprov, inc_order=True)
+                    conn.execute(
+                        'DELETE FROM abandoned_carts WHERE user_id = ? AND customer_phone = ?',
+                        (owner['id'], re.sub(r'\D', '', cphone))
+                    )
                     conn.commit()
                 send_web_push_async(user_id=owner['id'], title=f"🛍️ Nuevo pedido {folio_str}", body=f"{cname} · {profile['currency_symbol'] or '$'} {grand_total:,.0f}", url='/index.html', tag='vf-new-order')
 
@@ -6539,6 +6659,20 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if not user:
                     return
                 conn.execute('DELETE FROM expenses WHERE id = ? AND user_id = ?', (eid, user['id']))
+                conn.commit()
+                self.send_json(200, {'ok': True})
+            finally:
+                conn.close()
+            return
+
+        if path.startswith('/api/abandoned-carts/'):
+            aid = path.split('/')[-1]
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                conn.execute('DELETE FROM abandoned_carts WHERE id = ? AND user_id = ?', (aid, user['id']))
                 conn.commit()
                 self.send_json(200, {'ok': True})
             finally:
