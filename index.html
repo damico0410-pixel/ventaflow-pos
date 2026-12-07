@@ -2214,14 +2214,22 @@
     <div style="-webkit-overflow-scrolling: touch;" class="bg-white w-full max-w-lg rounded-[28px] p-4 sm:p-5 shadow-2xl space-y-3 text-xs border border-purple-100 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between border-b border-purple-100 pb-2.5">
         <div>
-          <h3 class="font-bold text-sm text-slate-900 font-serif">📈 Ajuste Masivo de Precios (%)</h3>
-          <p class="text-[10px] text-slate-500">Elegí el % (+ o -) y tildá exactamente a qué productos aplicarlo</p>
+          <h3 class="font-bold text-sm text-slate-900 font-serif">📈 Precios y Ofertas (% OFF)</h3>
+          <p class="text-[10px] text-slate-500">Subí/bajá precios o poné productos en oferta con cartel visible de % OFF</p>
         </div>
         <button onclick="closeBulkPriceModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
       </div>
-      <div class="grid grid-cols-2 gap-2">
+      <div>
+        <label class="font-bold text-slate-700 block mb-1">¿Qué acción querés hacer?</label>
+        <select id="bulk-price-mode" onchange="syncBulkPriceModeUI()" class="w-full px-3 py-2 bg-violet-50 border border-violet-200 rounded-xl font-extrabold text-violet-950">
+          <option value="adjust">📈 Subir o bajar precios de lista (+% o -%)</option>
+          <option value="sale">🔥 Poner en Oferta (% OFF visible con precio tachado)</option>
+          <option value="clear_sale">🧹 Quitar Oferta (volver al precio normal)</option>
+        </select>
+      </div>
+      <div id="bp-pct-row" class="grid grid-cols-2 gap-2">
         <div>
-          <label class="font-bold text-slate-700 block mb-1">Porcentaje (+ o -) *</label>
+          <label id="bp-pct-label" class="font-bold text-slate-700 block mb-1">Porcentaje (+ o -) *</label>
           <input type="number" id="bulk-price-pct" oninput="renderBulkPriceProductsList()" step="any" placeholder="Ej: 10 o -15" class="w-full px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-bold text-purple-900">
         </div>
         <div>
@@ -2234,7 +2242,7 @@
           </select>
         </div>
       </div>
-      <label class="flex items-center gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-[11px] text-slate-700 cursor-pointer">
+      <label id="bp-cost-wrap" class="flex items-center gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-bold text-[11px] text-slate-700 cursor-pointer">
         <input type="checkbox" id="bulk-price-cost" checked>
         <span>Actualizar también el Precio de Costo en el mismo %</span>
       </label>
@@ -7200,15 +7208,39 @@
 
     let bulkPriceSelectedIds = new Set();
 
+    function syncBulkPriceModeUI() {
+      const mode = document.getElementById('bulk-price-mode')?.value || 'adjust';
+      const pctRow = document.getElementById('bp-pct-row');
+      const pctLbl = document.getElementById('bp-pct-label');
+      const pctInp = document.getElementById('bulk-price-pct');
+      const costWrap = document.getElementById('bp-cost-wrap');
+      if (mode === 'clear_sale') {
+        if (pctRow) pctRow.classList.add('hidden');
+        if (costWrap) costWrap.classList.add('hidden');
+      } else if (mode === 'sale') {
+        if (pctRow) pctRow.classList.remove('hidden');
+        if (costWrap) costWrap.classList.add('hidden');
+        if (pctLbl) pctLbl.innerText = '% OFF de Oferta (1 a 90) *';
+        if (pctInp) pctInp.placeholder = 'Ej: 20 (para 20% OFF)';
+      } else {
+        if (pctRow) pctRow.classList.remove('hidden');
+        if (costWrap) costWrap.classList.remove('hidden');
+        if (pctLbl) pctLbl.innerText = 'Porcentaje (+ o -) *';
+        if (pctInp) pctInp.placeholder = 'Ej: 10 o -15';
+      }
+      renderBulkPriceProductsList();
+    }
+
     function openBulkPriceModal() {
       const sel = document.getElementById('bulk-price-category');
       const cats = [...new Set(state.products.map(p => (p.category || 'General').trim()).filter(Boolean))].sort();
       sel.innerHTML = `<option value="ALL">📦 Todas las categorías (${state.products.length})</option>` +
         cats.map(c => `<option value="${esc(c)}">🏷️ ${esc(c)}</option>`).join('');
+      if (document.getElementById('bulk-price-mode')) document.getElementById('bulk-price-mode').value = 'adjust';
       document.getElementById('bulk-price-pct').value = '';
       if (document.getElementById('bp-prod-search')) document.getElementById('bp-prod-search').value = '';
       bulkPriceSelectedIds = new Set((state.products || []).map(p => p.id));
-      renderBulkPriceProductsList();
+      syncBulkPriceModeUI();
       document.getElementById('modal-bulk-price').classList.remove('hidden');
       lucide.createIcons();
     }
@@ -7248,12 +7280,13 @@
       if (!box) return;
       const cat = document.getElementById('bulk-price-category')?.value || 'ALL';
       const q = (document.getElementById('bp-prod-search')?.value || '').trim().toLowerCase();
+      const mode = document.getElementById('bulk-price-mode')?.value || 'adjust';
       const pct = parseFloat(document.getElementById('bulk-price-pct')?.value);
       const roundTo = parseInt(document.getElementById('bulk-price-round')?.value || '0') || 0;
       const hasPct = !isNaN(pct) && pct !== 0;
 
       const list = (state.products || []).filter(p => {
-        if (cat !== 'ALL' && (p.category || 'General').trim() !== cat) return false;
+        if (cat !== 'ALL' && !parseProductAllCategories(p).some(x => x.category === cat)) return false;
         if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q))) return false;
         return true;
       });
@@ -7264,8 +7297,18 @@
       box.innerHTML = list.map(p => {
         const checked = bulkPriceSelectedIds.has(p.id);
         const curP = Number(p.price || 0);
-        let previewHtml = `<span class="font-bold text-slate-700">${esc(formatCurrency(curP))}</span>`;
-        if (hasPct && checked) {
+        const curComp = Number(p.compare_price || 0);
+        const onSaleNow = curComp > curP;
+        let previewHtml = `<span class="font-bold text-slate-700">${esc(formatCurrency(curP))}</span>${onSaleNow ? ' <span class="text-[9px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-black">OFERTA</span>' : ''}`;
+        if (checked && mode === 'clear_sale' && onSaleNow) {
+          previewHtml = `<span class="text-slate-400 line-through">${esc(formatCurrency(curP))}</span> <span class="font-black text-slate-900">→ ${esc(formatCurrency(curComp))}</span>`;
+        } else if (checked && mode === 'sale' && hasPct && Math.abs(pct) <= 90) {
+          const dPct = Math.abs(pct);
+          const origP = onSaleNow ? curComp : curP;
+          const rawN = Math.max(0, origP * (1 - dPct / 100));
+          const newP = roundTo > 1 ? Math.round(rawN / roundTo) * roundTo : Math.round(rawN * 100) / 100;
+          previewHtml = `<span class="text-[9px] px-1.5 py-0.5 rounded bg-rose-600 text-white font-black">-${Math.round(dPct)}%</span> <span class="text-slate-400 line-through">${esc(formatCurrency(origP))}</span> <span class="font-black text-rose-700">→ ${esc(formatCurrency(newP))}</span>`;
+        } else if (checked && mode === 'adjust' && hasPct) {
           const rawN = Math.max(0, curP * (1 + pct / 100));
           const newP = roundTo > 1 ? Math.round(rawN / roundTo) * roundTo : Math.round(rawN * 100) / 100;
           previewHtml = `<span class="text-slate-400 line-through">${esc(formatCurrency(curP))}</span> <span class="font-black ${pct > 0 ? 'text-emerald-700' : 'text-rose-700'}">→ ${esc(formatCurrency(newP))}</span>`;
@@ -7290,14 +7333,19 @@
     }
 
     async function submitBulkPriceAdjustment() {
-      const pct = parseFloat(document.getElementById('bulk-price-pct').value);
-      if (isNaN(pct) || pct === 0) {
+      const mode = document.getElementById('bulk-price-mode')?.value || 'adjust';
+      const pct = parseFloat(document.getElementById('bulk-price-pct').value) || 0;
+      if (mode === 'adjust' && pct === 0) {
         alert('Ingresa un porcentaje válido distinto de 0 (ej. 10 para subir 10%, o -15 para bajar 15%).');
+        return;
+      }
+      if (mode === 'sale' && (Math.abs(pct) <= 0 || Math.abs(pct) > 90)) {
+        alert('Ingresa un porcentaje de oferta entre 1% y 90% (ej. 20 para 20% OFF).');
         return;
       }
       const selectedIds = [...bulkPriceSelectedIds];
       if (!selectedIds.length) {
-        alert('Tilda al menos un producto al que quieras aplicarle el porcentaje.');
+        alert('Tilda al menos un producto al que quieras aplicarle el cambio.');
         return;
       }
       const category = document.getElementById('bulk-price-category').value;
@@ -7306,12 +7354,17 @@
       try {
         const res = await api('/api/products/bulk-price', {
           method: 'POST',
-          body: JSON.stringify({ percent: pct, category, product_ids: selectedIds, round_to, apply_to_cost })
+          body: JSON.stringify({ mode, percent: pct, category, product_ids: selectedIds, round_to, apply_to_cost })
         });
         if (Array.isArray(res.products)) state.products = res.products;
         closeBulkPriceModal();
         renderCatalogList();
-        showQuickToast(`📈 ¡Listo! Se actualizaron los precios de ${res.updated_count} producto(s).`, '✅');
+        const msg = mode === 'sale'
+          ? `🔥 ¡Oferta -${Math.abs(pct)}% aplicada a ${res.updated_count} producto(s)! Ya se ve en la tienda.`
+          : (mode === 'clear_sale'
+            ? `🧹 Oferta quitada de ${res.updated_count} producto(s).`
+            : `📈 ¡Listo! Se actualizaron los precios de ${res.updated_count} producto(s).`);
+        showQuickToast(msg, '✅');
       } catch (err) {
         alert(err.message);
       }

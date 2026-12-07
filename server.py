@@ -4820,9 +4820,15 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 user, _ = self.require_active_user(conn, owner_only=True)
                 if not user:
                     return
+                mode = str(body.get('mode') or 'adjust').strip().lower()
+                if mode not in ('adjust', 'sale', 'clear_sale'):
+                    mode = 'adjust'
                 pct = float(body.get('percent') or 0)
-                if pct == 0 or pct < -95 or pct > 500:
+                if mode == 'adjust' and (pct == 0 or pct < -95 or pct > 500):
                     self.send_json(400, {'error': 'Ingresa un porcentaje válido entre -95% y +500%.'})
+                    return
+                if mode == 'sale' and (abs(pct) <= 0 or abs(pct) > 90):
+                    self.send_json(400, {'error': 'Ingresa un % de oferta válido entre 1% y 90%.'})
                     return
                 cat = (body.get('category') or 'ALL').strip()
                 round_to = max(0, int(body.get('round_to') or 0))
@@ -4842,25 +4848,50 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 else:
                     prods = conn.execute('SELECT id, price, compare_price, wholesale_price, wholesale_tiers_json, cost_price FROM products WHERE user_id = ?', (user['id'],)).fetchall()
 
-                def _scale_val(v):
-                    raw_v = max(0.0, float(v or 0) * factor)
-                    return (round(raw_v / round_to) * round_to) if round_to > 1 else round(raw_v, 2)
+                def _round_val(raw_v):
+                    rv = max(0.0, float(raw_v or 0))
+                    return (round(rv / round_to) * round_to) if round_to > 1 else round(rv, 2)
 
-                factor = 1.0 + (pct / 100.0)
-                for p in prods:
-                    np = _scale_val(p['price'])
-                    ncomp = _scale_val(p['compare_price']) if float(p['compare_price'] or 0) > 0 else 0.0
-                    nwh = _scale_val(p['wholesale_price']) if float(p['wholesale_price'] or 0) > 0 else 0.0
-                    nc = _scale_val(p['cost_price']) if apply_cost else round(float(p['cost_price'] or 0), 2)
-                    try:
-                        old_tiers = json.loads((p['wholesale_tiers_json'] if 'wholesale_tiers_json' in p.keys() else '[]') or '[]')
-                        new_tiers = [{'min_qty': int(t['min_qty']), 'price': _scale_val(t['price'])} for t in old_tiers if isinstance(t, dict) and float(t.get('price') or 0) > 0]
-                    except Exception:
-                        new_tiers = []
-                    conn.execute(
-                        'UPDATE products SET price = ?, compare_price = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ? WHERE id = ? AND user_id = ?',
-                        (np, ncomp, nwh, json.dumps(new_tiers, ensure_ascii=False), nc, p['id'], user['id'])
-                    )
+                if mode == 'sale':
+                    disc_pct = abs(pct)
+                    for p in prods:
+                        cur_p = float(p['price'] or 0)
+                        cur_comp = float(p['compare_price'] or 0)
+                        base_orig = cur_comp if cur_comp > cur_p else cur_p
+                        if base_orig <= 0:
+                            continue
+                        sale_p = _round_val(base_orig * (1.0 - disc_pct / 100.0))
+                        if sale_p >= base_orig:
+                            sale_p = round(base_orig * (1.0 - disc_pct / 100.0), 2)
+                        conn.execute(
+                            'UPDATE products SET price = ?, compare_price = ? WHERE id = ? AND user_id = ?',
+                            (sale_p, round(base_orig, 2), p['id'], user['id'])
+                        )
+                elif mode == 'clear_sale':
+                    for p in prods:
+                        cur_p = float(p['price'] or 0)
+                        cur_comp = float(p['compare_price'] or 0)
+                        restored_p = cur_comp if cur_comp > cur_p else cur_p
+                        conn.execute(
+                            'UPDATE products SET price = ?, compare_price = 0 WHERE id = ? AND user_id = ?',
+                            (round(restored_p, 2), p['id'], user['id'])
+                        )
+                else:
+                    factor = 1.0 + (pct / 100.0)
+                    for p in prods:
+                        np = _round_val(float(p['price'] or 0) * factor)
+                        ncomp = _round_val(float(p['compare_price'] or 0) * factor) if float(p['compare_price'] or 0) > 0 else 0.0
+                        nwh = _round_val(float(p['wholesale_price'] or 0) * factor) if float(p['wholesale_price'] or 0) > 0 else 0.0
+                        nc = _round_val(float(p['cost_price'] or 0) * factor) if apply_cost else round(float(p['cost_price'] or 0), 2)
+                        try:
+                            old_tiers = json.loads((p['wholesale_tiers_json'] if 'wholesale_tiers_json' in p.keys() else '[]') or '[]')
+                            new_tiers = [{'min_qty': int(t['min_qty']), 'price': _round_val(float(t['price'] or 0) * factor)} for t in old_tiers if isinstance(t, dict) and float(t.get('price') or 0) > 0]
+                        except Exception:
+                            new_tiers = []
+                        conn.execute(
+                            'UPDATE products SET price = ?, compare_price = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ? WHERE id = ? AND user_id = ?',
+                            (np, ncomp, nwh, json.dumps(new_tiers, ensure_ascii=False), nc, p['id'], user['id'])
+                        )
                 conn.commit()
                 updated_prods = conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()
                 self.send_json(200, {'updated_count': len(prods), 'products': [slim_product_for_client(dict(x)) for x in updated_prods]})
