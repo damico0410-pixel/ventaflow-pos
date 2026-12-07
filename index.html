@@ -776,6 +776,9 @@
           <button type="button" onclick="openBulkPriceModal()" class="py-2.5 px-2 bg-amber-50 hover:bg-amber-100 text-amber-950 font-extrabold rounded-2xl border border-amber-200 flex items-center justify-center gap-1 text-[11px] truncate">
             <span>📈 Precios %</span>
           </button>
+          <button type="button" onclick="openWholesaleManagerModal()" class="py-2.5 px-2 bg-amber-100 hover:bg-amber-200 text-amber-950 font-extrabold rounded-2xl border border-amber-300 flex items-center justify-center gap-1 text-[11px] truncate">
+            <span>📦 Mayoristas +%</span>
+          </button>
           <button type="button" onclick="openCsvImportModal()" class="py-2.5 px-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 font-extrabold rounded-2xl border border-emerald-200 flex items-center justify-center gap-1 text-[11px] truncate">
             <span>📥 Excel/CSV</span>
           </button>
@@ -1214,7 +1217,8 @@
             <div class="p-3 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-2">
               <div class="flex items-center justify-between gap-2">
                 <label class="font-extrabold text-violet-950 block text-[11px]">🔥 Promoción Automática en Carrito Web (se descuenta sola en Mercado Pago)</label>
-                <div class="flex items-center gap-1 shrink-0">
+                <div class="flex items-center gap-1 shrink-0 flex-wrap">
+                  <button type="button" onclick="openWholesaleManagerModal()" class="px-2.5 py-1 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-950 font-extrabold text-[10px]">📦 Mayoristas +%</button>
                   <button type="button" onclick="openCategoriesModal()" class="px-2.5 py-1 rounded-xl bg-sky-50 hover:bg-sky-100 border border-sky-200 text-sky-900 font-extrabold text-[10px]">🏷️ Categorías</button>
                   <button type="button" onclick="openCouponsModal()" class="px-2.5 py-1 rounded-xl bg-white hover:bg-violet-100 border border-violet-200 text-violet-900 font-extrabold text-[10px]">🎟️ Cupones</button>
                 </div>
@@ -2334,6 +2338,54 @@
     <span>📡</span>
     <span id="offline-sync-pill-text">Sin conexión</span>
   </button>
+
+  <!-- MODAL: GESTOR MAYORISTA AUTOMÁTICO (COSTO REAL + % POR ESCALA) -->
+  <div id="modal-wholesale-manager" style="z-index: 9000;" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 hidden no-print" onclick="if(event.target===this) closeWholesaleManagerModal()">
+    <div class="bg-white w-full max-w-lg rounded-[32px] p-5 shadow-2xl space-y-3.5 text-xs border border-amber-200 max-h-[92vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-amber-100 pb-2.5 shrink-0">
+        <div>
+          <h3 class="font-extrabold text-sm text-slate-900 font-serif">📦 Mayoristas Automático (Costo Real + %)</h3>
+          <p class="text-[10px] text-slate-500">Define tus escalas de cantidad + % sobre tu costo y elegí a qué productos aplicar cada una</p>
+        </div>
+        <button type="button" onclick="closeWholesaleManagerModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+
+      <!-- 1. Escalas globales -->
+      <div class="p-3 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-2 shrink-0">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-extrabold text-amber-950 text-[11px]">1. Escalas (Cant. Mínima → % sumado al Costo Real)</span>
+          <button type="button" onclick="addWholesaleRuleRow()" class="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-slate-950 font-black rounded-lg text-[10px]">+ Escala</button>
+        </div>
+        <div id="wh-rules-rows" class="space-y-1.5"></div>
+        <div class="flex items-center justify-between gap-2 pt-1 border-t border-amber-200/70">
+          <label class="text-[10px] font-bold text-amber-900">Redondear precios calculados:</label>
+          <select id="wh-rules-round" onchange="renderWholesaleProductsAssignList()" class="px-2 py-1 bg-white border border-amber-300 rounded-xl font-bold text-[11px]">
+            <option value="0">Exacto (sin redondeo)</option>
+            <option value="10">A $ 10</option>
+            <option value="50">A $ 50</option>
+            <option value="100" selected>A $ 100</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 2. Selección de productos y escalas por producto -->
+      <div class="space-y-2 flex-1 min-h-0 flex flex-col">
+        <div class="flex items-center justify-between gap-2 flex-wrap shrink-0">
+          <span class="font-extrabold text-slate-800 text-[11px]">2. Elegí productos y qué escalas activar en cada uno:</span>
+          <div class="flex items-center gap-1">
+            <button type="button" onclick="toggleAllWholesaleProducts(true)" class="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 font-bold rounded-lg text-[10px]">Todos</button>
+            <button type="button" onclick="toggleAllWholesaleProducts(false)" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-lg text-[10px]">Ninguno</button>
+          </div>
+        </div>
+        <input type="text" id="wh-prod-search" oninput="renderWholesaleProductsAssignList()" placeholder="🔎 Buscar producto o categoría..." class="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs shrink-0">
+        <div id="wh-products-assign-list" class="space-y-2 overflow-y-auto flex-1 pr-0.5"></div>
+      </div>
+
+      <button type="button" onclick="saveAndApplyWholesaleRules()" class="w-full py-3 vf-brand-grad text-white font-extrabold rounded-2xl shadow shrink-0">
+        💾 Guardar Escalas y Calcular Precios Mayoristas
+      </button>
+    </div>
+  </div>
 
   <!-- MODAL: IMPORTAR / EXPORTAR CATÁLOGO CSV (EXCEL) -->
   <div id="modal-csv-import" class="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden no-print" onclick="if(event.target===this) closeCsvImportModal()">
@@ -5912,6 +5964,215 @@
         const subs = matched ? matched.subcategories : [];
         subDl.innerHTML = subs.map(s => `<option value="${esc(s)}"></option>`).join('');
       }
+    }
+
+    let wholesaleRulesDraft = [];
+    let wholesaleProductSelection = {}; // { [prodId]: Set<number> of min_qty }
+
+    function calcWholesaleRulePrice(cost, pct, roundTo) {
+      const c = Number(cost || 0);
+      if (c <= 0) return 0;
+      const raw = c * (1 + (Number(pct || 0) / 100));
+      const r = Number(roundTo || 0);
+      return r > 1 ? Math.round(raw / r) * r : Math.round(raw * 100) / 100;
+    }
+
+    function openWholesaleManagerModal() {
+      let saved = [];
+      try {
+        saved = JSON.parse(state.profile?.wholesale_rules_json || '[]');
+        if (!Array.isArray(saved)) saved = [];
+      } catch { saved = []; }
+      if (!saved.length) {
+        saved = [
+          { min_qty: 3, markup_pct: 30 },
+          { min_qty: 6, markup_pct: 20 },
+          { min_qty: 9, markup_pct: 15 }
+        ];
+      }
+      wholesaleRulesDraft = saved.map(r => ({ min_qty: Number(r.min_qty) || 3, markup_pct: Number(r.markup_pct) || 0 }));
+      wholesaleProductSelection = {};
+      (state.products || []).forEach(p => {
+        const existingTiers = parseProductWholesaleTiers(p);
+        const set = new Set();
+        existingTiers.forEach(t => {
+          if (wholesaleRulesDraft.some(r => Number(r.min_qty) === Number(t.min_qty))) {
+            set.add(Number(t.min_qty));
+          }
+        });
+        wholesaleProductSelection[p.id] = set;
+      });
+      if (document.getElementById('wh-prod-search')) document.getElementById('wh-prod-search').value = '';
+      renderWholesaleRulesRows();
+      renderWholesaleProductsAssignList();
+      document.getElementById('modal-wholesale-manager').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeWholesaleManagerModal() {
+      document.getElementById('modal-wholesale-manager').classList.add('hidden');
+    }
+
+    function addWholesaleRuleRow() {
+      const last = wholesaleRulesDraft[wholesaleRulesDraft.length - 1];
+      const nextQty = last ? (Number(last.min_qty) || 3) + 3 : 3;
+      const nextPct = last ? Math.max(5, (Number(last.markup_pct) || 30) - 5) : 30;
+      wholesaleRulesDraft.push({ min_qty: nextQty, markup_pct: nextPct });
+      renderWholesaleRulesRows();
+      renderWholesaleProductsAssignList();
+    }
+
+    function removeWholesaleRuleRow(idx) {
+      const removed = wholesaleRulesDraft[idx];
+      wholesaleRulesDraft.splice(idx, 1);
+      if (removed) {
+        Object.values(wholesaleProductSelection).forEach(s => s.delete(Number(removed.min_qty)));
+      }
+      renderWholesaleRulesRows();
+      renderWholesaleProductsAssignList();
+    }
+
+    function updateWholesaleRuleField(idx, field, val) {
+      if (!wholesaleRulesDraft[idx]) return;
+      const oldQty = Number(wholesaleRulesDraft[idx].min_qty);
+      const numVal = field === 'min_qty' ? Math.max(1, parseInt(val) || 1) : Math.max(0, parseFloat(val) || 0);
+      wholesaleRulesDraft[idx][field] = numVal;
+      if (field === 'min_qty' && oldQty !== numVal) {
+        Object.values(wholesaleProductSelection).forEach(s => {
+          if (s.has(oldQty)) { s.delete(oldQty); s.add(numVal); }
+        });
+      }
+      renderWholesaleProductsAssignList();
+    }
+
+    function renderWholesaleRulesRows() {
+      const box = document.getElementById('wh-rules-rows');
+      if (!box) return;
+      if (!wholesaleRulesDraft.length) {
+        box.innerHTML = '<p class="text-[10px] text-amber-800 italic">Agrega al menos una escala con "+ Escala".</p>';
+        return;
+      }
+      box.innerHTML = wholesaleRulesDraft.map((r, idx) => `
+        <div class="grid grid-cols-12 gap-1.5 items-center">
+          <div class="col-span-5 flex items-center gap-1">
+            <span class="text-[10px] font-bold text-slate-500 shrink-0">Desde</span>
+            <input type="number" min="1" value="${esc(r.min_qty)}" oninput="updateWholesaleRuleField(${idx},'min_qty',this.value)" class="w-full px-2 py-1 bg-white border border-amber-300 rounded-xl font-black text-center">
+            <span class="text-[10px] font-bold text-slate-500 shrink-0">u.</span>
+          </div>
+          <div class="col-span-5 flex items-center gap-1">
+            <span class="text-[10px] font-bold text-emerald-700 shrink-0">Costo +</span>
+            <input type="number" min="0" max="500" step="any" value="${esc(r.markup_pct)}" oninput="updateWholesaleRuleField(${idx},'markup_pct',this.value)" class="w-full px-2 py-1 bg-white border border-emerald-300 rounded-xl font-black text-emerald-900 text-center">
+            <span class="text-[10px] font-bold text-emerald-700 shrink-0">%</span>
+          </div>
+          <div class="col-span-2 text-right">
+            <button type="button" onclick="removeWholesaleRuleRow(${idx})" class="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 font-black rounded-lg">×</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function toggleProductWholesaleRule(pid, minQty) {
+      if (!wholesaleProductSelection[pid]) wholesaleProductSelection[pid] = new Set();
+      const set = wholesaleProductSelection[pid];
+      const q = Number(minQty);
+      if (set.has(q)) set.delete(q);
+      else set.add(q);
+      renderWholesaleProductsAssignList();
+    }
+
+    function toggleWholeProductWholesale(pid) {
+      if (!wholesaleProductSelection[pid]) wholesaleProductSelection[pid] = new Set();
+      const set = wholesaleProductSelection[pid];
+      if (set.size > 0) set.clear();
+      else wholesaleRulesDraft.forEach(r => set.add(Number(r.min_qty)));
+      renderWholesaleProductsAssignList();
+    }
+
+    function toggleAllWholesaleProducts(selectAll) {
+      const q = (document.getElementById('wh-prod-search')?.value || '').trim().toLowerCase();
+      (state.products || []).forEach(p => {
+        if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q))) return;
+        if (!wholesaleProductSelection[p.id]) wholesaleProductSelection[p.id] = new Set();
+        wholesaleProductSelection[p.id].clear();
+        if (selectAll && Number(p.cost_price || 0) > 0) {
+          wholesaleRulesDraft.forEach(r => wholesaleProductSelection[p.id].add(Number(r.min_qty)));
+        }
+      });
+      renderWholesaleProductsAssignList();
+    }
+
+    function renderWholesaleProductsAssignList() {
+      const box = document.getElementById('wh-products-assign-list');
+      if (!box) return;
+      const q = (document.getElementById('wh-prod-search')?.value || '').trim().toLowerCase();
+      const roundTo = parseInt(document.getElementById('wh-rules-round')?.value || '0') || 0;
+      const list = (state.products || []).filter(p => !q || String(p.name || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q));
+      if (!list.length) {
+        box.innerHTML = '<p class="text-center text-slate-400 py-4">No hay productos que coincidan.</p>';
+        return;
+      }
+      const sortedRules = [...wholesaleRulesDraft].sort((a, b) => Number(a.min_qty) - Number(b.min_qty));
+      box.innerHTML = list.map(p => {
+        const cost = Number(p.cost_price || 0);
+        const set = wholesaleProductSelection[p.id] || new Set();
+        const isAny = set.size > 0;
+        const safeId = esc(p.id);
+        return `
+          <div class="p-2.5 rounded-2xl border ${isAny ? 'bg-amber-50/70 border-amber-300' : 'bg-slate-50 border-slate-200'} space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <label class="flex items-center gap-2 min-w-0 cursor-pointer">
+                <input type="checkbox" ${isAny ? 'checked' : ''} ${cost <= 0 ? 'disabled' : ''} onchange="toggleWholeProductWholesale('${safeId}')" class="w-4 h-4 accent-amber-600 shrink-0">
+                <div class="min-w-0">
+                  <p class="font-extrabold text-slate-900 truncate">${esc(p.name)}</p>
+                  <p class="text-[10px] ${cost > 0 ? 'text-slate-500' : 'text-rose-600 font-bold'}">
+                    ${cost > 0 ? `Costo: <strong>${esc(formatCurrency(cost))}</strong> · Venta normal: ${esc(formatCurrency(p.price))}` : '⚠️ Cargá un Costo en este producto para calcular mayorista'}
+                  </p>
+                </div>
+              </label>
+            </div>
+            ${cost > 0 ? `
+              <div class="flex flex-wrap gap-1.5 pt-0.5">
+                ${sortedRules.map(r => {
+                  const mq = Number(r.min_qty);
+                  const active = set.has(mq);
+                  const calcP = calcWholesaleRulePrice(cost, r.markup_pct, roundTo);
+                  return `
+                    <button type="button" onclick="toggleProductWholesaleRule('${safeId}', ${mq})" class="px-2 py-1 rounded-xl text-[10px] font-extrabold border transition-all ${active ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-sm' : 'bg-white text-slate-600 border-slate-200 hover:bg-amber-50'}">
+                      ${active ? '✓ ' : ''}${mq}+ u. (+${r.markup_pct}%): ${esc(formatCurrency(calcP))}
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function saveAndApplyWholesaleRules() {
+      const roundTo = parseInt(document.getElementById('wh-rules-round')?.value || '0') || 0;
+      const assignments = (state.products || []).map(p => ({
+        product_id: p.id,
+        min_qtys: [...(wholesaleProductSelection[p.id] || new Set())]
+      }));
+      try {
+        const res = await api('/api/products/apply-wholesale-rules', {
+          method: 'POST',
+          body: JSON.stringify({
+            rules: wholesaleRulesDraft,
+            round_to: roundTo,
+            assignments
+          })
+        });
+        state.products = res.products || state.products;
+        if (res.wholesale_rules_json) state.profile.wholesale_rules_json = res.wholesale_rules_json;
+        closeWholesaleManagerModal();
+        renderCatalogList();
+        const msg = res.skipped_no_cost > 0
+          ? `✅ Mayorista aplicado a ${res.updated_count} prod. (${res.skipped_no_cost} sin costo cargado)`
+          : `✅ Escalas mayoristas guardadas y aplicadas (${res.updated_count} productos)`;
+        showQuickToast(msg, '📦');
+      } catch (err) { alert(err.message); }
     }
 
     function openCsvImportModal() {

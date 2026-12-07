@@ -959,6 +959,7 @@ def init_db():
         "ALTER TABLE products ADD COLUMN weight_grams INTEGER DEFAULT 500",
         "ALTER TABLE store_profiles ADD COLUMN categories_json TEXT DEFAULT '[]'",
         "ALTER TABLE store_profiles ADD COLUMN auto_correo_shipping INTEGER DEFAULT 1",
+        "ALTER TABLE store_profiles ADD COLUMN wholesale_rules_json TEXT DEFAULT '[]'",
         "ALTER TABLE customers ADD COLUMN postal_code TEXT DEFAULT ''",
         "ALTER TABLE customers ADD COLUMN email TEXT DEFAULT ''",
         "ALTER TABLE customers ADD COLUMN city TEXT DEFAULT ''",
@@ -4609,6 +4610,79 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        if path == '/api/products/apply-wholesale-rules':
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn, owner_only=True)
+                if not user:
+                    return
+                raw_rules = body.get('rules') if isinstance(body.get('rules'), list) else []
+                by_qty = {}
+                for r in raw_rules[:12]:
+                    if not isinstance(r, dict):
+                        continue
+                    try:
+                        mq = max(1, int(r.get('min_qty') or 0))
+                        mpct = max(0.0, min(500.0, float(r.get('markup_pct') or 0)))
+                    except Exception:
+                        continue
+                    by_qty[mq] = round(mpct, 2)
+                clean_rules = [{'min_qty': k, 'markup_pct': by_qty[k]} for k in sorted(by_qty.keys())]
+                rules_json_str = json.dumps(clean_rules, ensure_ascii=False)
+                conn.execute('UPDATE store_profiles SET wholesale_rules_json = ? WHERE user_id = ?', (rules_json_str, user['id']))
+
+                round_to = max(0, int(body.get('round_to') or 0))
+                assignments = body.get('assignments') if isinstance(body.get('assignments'), list) else []
+                updated_count = 0
+                skipped_no_cost = 0
+                for item in assignments[:500]:
+                    if not isinstance(item, dict):
+                        continue
+                    pid = str(item.get('product_id') or '').strip()[:64]
+                    if not pid:
+                        continue
+                    prod = conn.execute('SELECT id, cost_price FROM products WHERE id = ? AND user_id = ?', (pid, user['id'])).fetchone()
+                    if not prod:
+                        continue
+                    raw_mqtys = item.get('min_qtys') if isinstance(item.get('min_qtys'), list) else []
+                    sel_qtys = sorted({int(q) for q in raw_mqtys if int(q or 0) in by_qty})
+                    if not sel_qtys:
+                        conn.execute(
+                            "UPDATE products SET wholesale_min_qty = 0, wholesale_price = 0, wholesale_tiers_json = '[]' WHERE id = ? AND user_id = ?",
+                            (pid, user['id'])
+                        )
+                        updated_count += 1
+                        continue
+                    cost_v = float(prod['cost_price'] or 0)
+                    if cost_v <= 0:
+                        skipped_no_cost += 1
+                        continue
+                    tiers_out = []
+                    for mq in sel_qtys:
+                        pct = by_qty[mq]
+                        raw_p = cost_v * (1.0 + pct / 100.0)
+                        final_p = (round(raw_p / round_to) * round_to) if round_to > 1 else round(raw_p, 2)
+                        tiers_out.append({'min_qty': mq, 'price': round(float(final_p), 2)})
+                    wt_clean, wt_min, wt_pr = sanitize_wholesale_tiers(tiers_out, 0, 0)
+                    conn.execute(
+                        'UPDATE products SET wholesale_min_qty = ?, wholesale_price = ?, wholesale_tiers_json = ? WHERE id = ? AND user_id = ?',
+                        (wt_min, wt_pr, json.dumps(wt_clean, ensure_ascii=False), pid, user['id'])
+                    )
+                    updated_count += 1
+                conn.commit()
+                all_p = conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()
+                self.send_json(200, {
+                    'ok': True,
+                    'updated_count': updated_count,
+                    'skipped_no_cost': skipped_no_cost,
+                    'rules': clean_rules,
+                    'wholesale_rules_json': rules_json_str,
+                    'products': [slim_product_for_client(dict(x)) for x in all_p]
+                })
+            finally:
+                conn.close()
+            return
+
         if path == '/api/products/bulk-import':
             conn = get_db()
             try:
@@ -6498,7 +6572,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol',
                     'tax_label', 'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link',
                     'cash_on_delivery', 'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct',
-                    'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'unpaid_cancel_hours', 'coupons_json', 'categories_json',
+                    'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'wholesale_rules_json', 'unpaid_cancel_hours', 'coupons_json', 'categories_json',
                     'shipping_local_rate', 'shipping_regional_rate', 'shipping_patagonia_rate', 'shipping_flat_rate',
                     'shipping_branch_rate', 'free_shipping_min',
                     'allow_pickup', 'auto_correo_shipping', 'next_folio_number', 'receipt_footer_message', 'mp_access_token',
