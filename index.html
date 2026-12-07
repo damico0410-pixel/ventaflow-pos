@@ -806,10 +806,19 @@
           <strong>📊 ¿Cómo se calcula tu Ganancia Limpia?</strong> El sistema toma únicamente tus <strong>pedidos activos</strong> (los pedidos anulados se excluyen automáticamente), resta el <strong>Costo de Reposición</strong> cargado en cada producto y resta tus <strong>Gastos Operativos</strong> (bolsas, envíos, publicidad, alquiler). Toca <strong>Excel .CSV</strong> arriba para descargar toda la contabilidad lista para abrir en Excel.
         </div>
 
-        <!-- Balance de Hoy -->
+        <!-- Balance por Período -->
         <div class="bg-white rounded-3xl p-4 shadow-sm border border-purple-100 space-y-3">
-          <div class="flex items-center justify-between border-b border-purple-50 pb-2">
-            <span class="font-bold text-slate-800 uppercase tracking-wide text-[11px]">📅 Balance de Hoy</span>
+          <div class="flex items-center justify-between gap-2 border-b border-purple-50 pb-2 flex-wrap">
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-slate-800 uppercase tracking-wide text-[11px]">📅 Balance</span>
+              <select id="audit-period-select" onchange="renderAuditModule()" class="px-2 py-1 bg-purple-50 border border-purple-200 rounded-xl font-extrabold text-[11px] text-purple-900">
+                <option value="today">Hoy</option>
+                <option value="7d">Últimos 7 días</option>
+                <option value="month">Este Mes</option>
+                <option value="prev_month">Mes Pasado</option>
+                <option value="all">Todo el Histórico</option>
+              </select>
+            </div>
             <span id="audit-today-pending" class="text-[10px] text-amber-600 font-bold">Pendiente cobro: $ 0</span>
           </div>
 
@@ -1739,14 +1748,18 @@
         </div>
         <input type="text" id="prod-barcode" placeholder="Auto / EAN" class="w-full min-w-0 mt-1 px-3 py-2 bg-purple-50/40 border border-purple-200 rounded-xl font-mono">
       </div>
-      <div class="grid grid-cols-2 gap-2">
+      <div class="grid grid-cols-3 gap-2">
         <div>
           <label class="font-medium text-slate-600 block">Stock Total</label>
           <input type="number" id="prod-stock" value="10" class="w-full min-w-0 mt-1 px-3 py-1.5 bg-purple-50/40 border border-purple-200 rounded-xl font-bold">
         </div>
         <div>
-          <label class="font-medium text-slate-600 block">Alerta Stock Mín.</label>
+          <label class="font-medium text-slate-600 block">Stock Mín.</label>
           <input type="number" id="prod-min-stock" value="3" class="w-full min-w-0 mt-1 px-3 py-1.5 bg-purple-50/40 border border-purple-200 rounded-xl font-bold">
+        </div>
+        <div>
+          <label class="font-medium text-sky-800 block" title="Peso en gramos para cotizar Correo Argentino con precisión (ej: 500 = 0.5kg)">Peso (g)</label>
+          <input type="number" id="prod-weight-grams" value="500" min="10" max="50000" class="w-full min-w-0 mt-1 px-3 py-1.5 bg-sky-50/50 border border-sky-200 rounded-xl font-bold text-sky-900">
         </div>
       </div>
 
@@ -6127,12 +6140,27 @@
       }
     }
 
+    function checkAndPromptWaitlistRestock(prodId, oldStock, newStock) {
+      if (Number(oldStock) <= 0 && Number(newStock) > 0) {
+        const waiting = (state.waitlist || []).filter(w => w.product_id === prodId);
+        if (waiting.length > 0) {
+          const prod = state.products.find(x => x.id === prodId);
+          if (confirm(`🔔 ¡Repusiste stock de "${prod?.name || 'este producto'}" y hay ${waiting.length} cliente(s) en la Lista de Espera! ¿Querés abrir la lista ahora para avisarles por WhatsApp?`)) {
+            openWaitlistModal(prodId);
+          }
+        }
+      }
+    }
+
     async function adjustProductStock(id, delta) {
       try {
+        const prev = state.products.find(p => p.id === id);
+        const oldSt = prev ? Number(prev.stock || 0) : 0;
         const res = await api(`/api/products/${id}`, { method: 'PATCH', body: JSON.stringify({ stock_delta: delta }) });
         const idx = state.products.findIndex(p => p.id === id);
         if (idx >= 0 && res.product) state.products[idx] = res.product;
         renderCatalogList();
+        if (res.product) checkAndPromptWaitlistRestock(id, oldSt, res.product.stock);
       } catch (err) { alert(err.message); }
     }
 
@@ -6383,6 +6411,7 @@
       syncProductSubcategoryDatalist();
       document.getElementById('prod-stock').value = '10';
       document.getElementById('prod-min-stock').value = '3';
+      if (document.getElementById('prod-weight-grams')) document.getElementById('prod-weight-grams').value = '500';
       document.getElementById('prod-barcode').value = '779' + Math.floor(10000 + Math.random() * 89999);
       syncProductImagePreview();
       renderGalleryDraft();
@@ -6467,6 +6496,7 @@
       syncProductSubcategoryDatalist();
       document.getElementById('prod-stock').value = p.stock ?? 0;
       document.getElementById('prod-min-stock').value = p.min_stock ?? 3;
+      if (document.getElementById('prod-weight-grams')) document.getElementById('prod-weight-grams').value = p.weight_grams ?? 500;
       document.getElementById('prod-barcode').value = p.barcode || '';
       syncProductImagePreview();
       renderGalleryDraft();
@@ -6518,6 +6548,7 @@
         subcategory: document.getElementById('prod-subcategory')?.value.trim() || '',
         stock: parseInt(document.getElementById('prod-stock').value) || 0,
         min_stock: parseInt(document.getElementById('prod-min-stock').value) || 3,
+        weight_grams: Math.max(10, parseInt(document.getElementById('prod-weight-grams')?.value) || 500),
         barcode: document.getElementById('prod-barcode').value.trim(),
         image_url: prodImageDataUrl,
         gallery: prodGalleryDraft,
@@ -6525,9 +6556,16 @@
       };
       try {
         if (editingProductId) {
+          const prevProd = state.products.find(x => x.id === editingProductId);
+          const prevSt = prevProd ? Number(prevProd.stock || 0) : 0;
           const res = await api(`/api/products/${editingProductId}`, { method: 'PUT', body: JSON.stringify(payload) });
           const idx = state.products.findIndex(x => x.id === editingProductId);
           if (idx >= 0 && res.product) state.products[idx] = res.product;
+          const editedId = editingProductId;
+          closeProductFormModal();
+          renderCatalogList();
+          if (res.product) checkAndPromptWaitlistRestock(editedId, prevSt, res.product.stock);
+          return;
         } else {
           const res = await api('/api/products', { method: 'POST', body: JSON.stringify(payload) });
           state.products.unshift(res.product);
@@ -6731,10 +6769,26 @@
 
     function renderAuditModule() {
       const activeOrders = state.orders.filter(o => o.dispatch_status !== 'cancelled');
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const todayStr = new Date().toDateString();
-      const todayOrders = activeOrders.filter(o => new Date(o.created_at).toDateString() === todayStr);
-      const todayExpenses = (state.expenses || []).filter(e => (e.expense_date || '').slice(0, 10) === todayIso);
+      const now = new Date();
+      const todayIso = now.toISOString().slice(0, 10);
+      const todayStr = now.toDateString();
+      const period = document.getElementById('audit-period-select')?.value || 'today';
+      const inPeriod = (isoStr) => {
+        if (!isoStr) return false;
+        const d = new Date(isoStr);
+        if (isNaN(d.getTime())) return false;
+        if (period === 'all') return true;
+        if (period === 'today') return d.toDateString() === todayStr;
+        if (period === '7d') return (now.getTime() - d.getTime()) <= 7 * 86400 * 1000;
+        if (period === 'month') return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+        if (period === 'prev_month') {
+          const pm = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+          return d.getFullYear() === pm.getFullYear() && d.getMonth() === pm.getMonth();
+        }
+        return d.toDateString() === todayStr;
+      };
+      const todayOrders = activeOrders.filter(o => inPeriod(o.created_at));
+      const todayExpenses = (state.expenses || []).filter(e => inPeriod((e.expense_date || e.created_at || '').slice(0, 10) + 'T12:00:00'));
 
       const todayTotal = todayOrders.reduce((s, o) => s + Number(o.total || 0), 0);
       const todayCost = todayOrders.reduce((s, o) => s + Number(o.total_cost || 0), 0);

@@ -808,6 +808,7 @@ def init_db():
             cost_price REAL DEFAULT 0,
             category TEXT DEFAULT 'General',
             subcategory TEXT DEFAULT '',
+            weight_grams INTEGER DEFAULT 500,
             stock INTEGER DEFAULT 10,
             min_stock INTEGER DEFAULT 3,
             barcode TEXT DEFAULT '',
@@ -943,6 +944,7 @@ def init_db():
         "ALTER TABLE products ADD COLUMN image_url TEXT DEFAULT ''",
         "ALTER TABLE products ADD COLUMN variants_json TEXT DEFAULT '[]'",
         "ALTER TABLE products ADD COLUMN subcategory TEXT DEFAULT ''",
+        "ALTER TABLE products ADD COLUMN weight_grams INTEGER DEFAULT 500",
         "ALTER TABLE store_profiles ADD COLUMN categories_json TEXT DEFAULT '[]'",
         "ALTER TABLE store_profiles ADD COLUMN auto_correo_shipping INTEGER DEFAULT 1",
         "ALTER TABLE customers ADD COLUMN postal_code TEXT DEFAULT ''",
@@ -1279,7 +1281,7 @@ def classify_ar_shipping_zone(profile_row, dest_province: str = '', dest_cp: str
     return 'national'
 
 
-def fetch_micorreo_live_rate(profile_row, conn, delivery_method: str, dest_cp: str):
+def fetch_micorreo_live_rate(profile_row, conn, delivery_method: str, dest_cp: str, total_weight_grams: int = 500):
     keys = profile_row.keys() if profile_row else []
     ca_u = (profile_row['ca_api_user'] or '').strip() if 'ca_api_user' in keys else ''
     ca_p = decrypt_secret(profile_row['ca_api_pass'], conn) if ('ca_api_pass' in keys and profile_row['ca_api_pass']) else ''
@@ -1289,7 +1291,8 @@ def fetch_micorreo_live_rate(profile_row, conn, delivery_method: str, dest_cp: s
     if not (ca_u and ca_p and ca_agr and orig_cp and d_cp):
         return None
     dtype = 'S' if delivery_method == 'branch' else 'D'
-    ckey = f"{ca_u}:{orig_cp}:{d_cp}:{dtype}"
+    w_clamped = max(100, min(25000, int(total_weight_grams or 500)))
+    ckey = f"{ca_u}:{orig_cp}:{d_cp}:{dtype}:{w_clamped // 500}"
     now_t = time.time()
     cached = _CA_RATE_CACHE.get(ckey)
     if cached and (now_t - cached['at']) < 900:
@@ -1311,7 +1314,7 @@ def fetch_micorreo_live_rate(profile_row, conn, delivery_method: str, dest_cp: s
             'postalCodeOrigin': orig_cp,
             'postalCodeDestination': d_cp,
             'deliveredType': dtype,
-            'dimensions': {'weight': 500, 'height': 10, 'width': 20, 'length': 25}
+            'dimensions': {'weight': w_clamped, 'height': 10, 'width': 20, 'length': 25}
         }).encode('utf-8')
         r_req = urllib.request.Request(
             'https://api.correoargentino.com.ar/micorreo/v1/rates',
@@ -1339,9 +1342,23 @@ def fetch_micorreo_live_rate(profile_row, conn, delivery_method: str, dest_cp: s
     return None
 
 
-def quote_correo_argentino_shipping(profile_row, conn, delivery_method: str, dest_province: str = '', dest_cp: str = '', net_merch: float = 0.0) -> dict:
+def _ca_weight_multiplier(weight_grams: int) -> float:
+    w = max(100, int(weight_grams or 500))
+    if w <= 1000:
+        return 1.0
+    if w <= 2000:
+        return 1.20
+    if w <= 5000:
+        return 1.55
+    if w <= 10000:
+        return 2.10
+    return 2.80
+
+
+def quote_correo_argentino_shipping(profile_row, conn, delivery_method: str, dest_province: str = '', dest_cp: str = '', net_merch: float = 0.0, total_weight_grams: int = 500) -> dict:
+    w_g = max(100, min(50000, int(total_weight_grams or 500)))
     if delivery_method == 'pickup':
-        return {'cost': 0.0, 'free_shipping': True, 'zone_label': 'Retiro en Local', 'service_label': 'Retiro en Punto de Entrega', 'source': 'pickup', 'estimated_days': 'Inmediato'}
+        return {'cost': 0.0, 'free_shipping': True, 'zone_label': 'Retiro en Local', 'service_label': 'Retiro en Punto de Entrega', 'source': 'pickup', 'estimated_days': 'Inmediato', 'weight_grams': w_g}
     keys = profile_row.keys() if profile_row else []
     free_min = max(0.0, float(profile_row['free_shipping_min'] or 0)) if 'free_shipping_min' in keys else 0.0
     zone = classify_ar_shipping_zone(profile_row, dest_province, dest_cp)
@@ -1349,9 +1366,9 @@ def quote_correo_argentino_shipping(profile_row, conn, delivery_method: str, des
     srv_lbl = 'Correo Argentino a Sucursal' if delivery_method == 'branch' else 'Correo Argentino a Domicilio'
 
     if free_min > 0 and net_merch >= free_min:
-        return {'cost': 0.0, 'free_shipping': True, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'free_shipping_threshold', 'estimated_days': zmeta['days']}
+        return {'cost': 0.0, 'free_shipping': True, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'free_shipping_threshold', 'estimated_days': zmeta['days'], 'weight_grams': w_g}
 
-    live_rate = fetch_micorreo_live_rate(profile_row, conn, delivery_method, dest_cp)
+    live_rate = fetch_micorreo_live_rate(profile_row, conn, delivery_method, dest_cp, w_g)
     if live_rate:
         return {
             'cost': live_rate['cost'],
@@ -1359,19 +1376,22 @@ def quote_correo_argentino_shipping(profile_row, conn, delivery_method: str, des
             'zone_label': zmeta['label'],
             'service_label': live_rate['service_label'],
             'source': 'micorreo_live',
-            'estimated_days': live_rate['estimated_days']
+            'estimated_days': live_rate['estimated_days'],
+            'weight_grams': w_g
         }
 
     custom_cost = compute_zone_shipping_rate(profile_row, delivery_method, dest_province, dest_cp)
     if custom_cost > 0:
-        return {'cost': custom_cost, 'free_shipping': False, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'store_zone_rates', 'estimated_days': zmeta['days']}
+        return {'cost': custom_cost, 'free_shipping': False, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'store_zone_rates', 'estimated_days': zmeta['days'], 'weight_grams': w_g}
 
     auto_ca = True if ('auto_correo_shipping' not in keys or profile_row['auto_correo_shipping'] is None) else bool(profile_row['auto_correo_shipping'])
     if auto_ca and (extract_ar_cp_number(dest_cp) >= 1000 or (dest_province or '').strip()):
-        auto_cost = zmeta['branch'] if delivery_method == 'branch' else zmeta['delivery']
-        return {'cost': auto_cost, 'free_shipping': False, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'correo_argentino_auto', 'estimated_days': zmeta['days']}
+        base_cost = zmeta['branch'] if delivery_method == 'branch' else zmeta['delivery']
+        mult = _ca_weight_multiplier(w_g)
+        auto_cost = round(base_cost * mult, 2)
+        return {'cost': auto_cost, 'free_shipping': False, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'correo_argentino_auto', 'estimated_days': zmeta['days'], 'weight_grams': w_g}
 
-    return {'cost': 0.0, 'free_shipping': True, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'free_default', 'estimated_days': zmeta['days']}
+    return {'cost': 0.0, 'free_shipping': True, 'zone_label': zmeta['label'], 'service_label': srv_lbl, 'source': 'free_default', 'estimated_days': zmeta['days'], 'weight_grams': w_g}
 
 
 def compute_zone_shipping_rate(profile_row, delivery_method: str, dest_province: str = '', dest_cp: str = '') -> float:
@@ -3460,7 +3480,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 products = conn.execute(
-                    'SELECT id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, category, subcategory, stock, min_stock, image_url, gallery_json, variants_json FROM products WHERE user_id = ? ORDER BY category ASC, name ASC',
+                    'SELECT id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, category, subcategory, weight_grams, stock, min_stock, image_url, gallery_json, variants_json FROM products WHERE user_id = ? ORDER BY category ASC, name ASC',
                     (owner['id'],)
                 ).fetchall()
                 pub_prods = []
@@ -4316,8 +4336,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     body.get('wholesale_price') or 0
                 )
                 conn.execute(
-                    '''INSERT INTO products (id, user_id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, cost_price, category, subcategory, stock, min_stock, barcode, sku, image_url, gallery_json, variants_json, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    '''INSERT INTO products (id, user_id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, cost_price, category, subcategory, weight_grams, stock, min_stock, barcode, sku, image_url, gallery_json, variants_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                     (
                         pid, user['id'],
                         prod_name,
@@ -4330,6 +4350,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         max(0.0, float(body.get('cost_price') or 0)),
                         (body.get('category') or 'General').strip()[:60],
                         (body.get('subcategory') or '').strip()[:60],
+                        max(10, min(50000, int(body.get('weight_grams') or 500))),
                         stock_val,
                         max(0, int(body.get('min_stock') or 3)),
                         (body.get('barcode') or '').strip()[:64],
@@ -5327,7 +5348,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 dprov = (body.get('customer_province') or '').strip()[:80]
                 dcp = (body.get('customer_postal_code') or '').strip()[:16]
                 net_m = max(0.0, float(body.get('net_merch') or 0))
-                quote = quote_correo_argentino_shipping(profile, conn, dmethod, dprov, dcp, net_m)
+                w_g = max(100, min(50000, int(body.get('total_weight_grams') or 500)))
+                quote = quote_correo_argentino_shipping(profile, conn, dmethod, dprov, dcp, net_m, w_g)
                 self.send_json(200, {'ok': True, **quote})
             finally:
                 conn.close()
@@ -5420,6 +5442,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     enriched_items = []
                     subtotal = 0.0
                     total_cost = 0.0
+                    total_weight_grams = 0
 
                     for ri in req_items:
                         if not isinstance(ri, dict):
@@ -5490,6 +5513,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         csub = ucost * qty
                         subtotal += sub
                         total_cost += csub
+                        pw_g = int(prod['weight_grams'] or 500) if 'weight_grams' in prod.keys() else 500
+                        total_weight_grams += max(10, pw_g) * qty
                         enriched_items.append({
                             'productId': prod['id'],
                             'productName': display_name,
@@ -5531,7 +5556,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     discount_label = ' + '.join(disc_parts)[:80]
                     net_merchandise = max(0.0, subtotal - discount_amount)
 
-                    q_ship = quote_correo_argentino_shipping(profile, conn, delivery_method, cprov, ccp, net_merchandise)
+                    q_ship = quote_correo_argentino_shipping(profile, conn, delivery_method, cprov, ccp, net_merchandise, total_weight_grams or 500)
                     shipping_cost = float(q_ship['cost'])
 
                     tax_rate = max(0.0, float(profile['tax_rate'] or 0))
@@ -6260,7 +6285,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if variants is not None and len(variants) > 0:
                     stock_val = sum(max(0, int(v.get('stock') or 0)) for v in variants)
 
-                existing = conn.execute('SELECT description, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, subcategory, image_url, gallery_json, variants_json FROM products WHERE id = ? AND user_id = ?', (pid, user['id'])).fetchone()
+                existing = conn.execute('SELECT description, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, subcategory, weight_grams, image_url, gallery_json, variants_json FROM products WHERE id = ? AND user_id = ?', (pid, user['id'])).fetchone()
                 if not existing:
                     self.send_json(404, {'error': 'Producto no encontrado'})
                     return
@@ -6314,9 +6339,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 subcat_val = (body.get('subcategory') or '').strip()[:60] if 'subcategory' in body else (existing['subcategory'] if 'subcategory' in existing.keys() else '')
+                weight_val = max(10, min(50000, int(body.get('weight_grams') or 500))) if 'weight_grams' in body else (int(existing['weight_grams'] or 500) if 'weight_grams' in existing.keys() else 500)
                 conn.execute(
                     '''UPDATE products
-                       SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ?, category = ?, subcategory = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?
+                       SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ?, category = ?, subcategory = ?, weight_grams = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?
                        WHERE id = ? AND user_id = ?''',
                     (
                         prod_name,
@@ -6329,6 +6355,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         max(0.0, float(body.get('cost_price') or 0)),
                         (body.get('category') or 'General').strip()[:60],
                         subcat_val or '',
+                        weight_val,
                         stock_val,
                         max(0, int(body.get('min_stock') or 3)),
                         (body.get('barcode') or '').strip()[:64],
