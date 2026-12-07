@@ -6784,13 +6784,8 @@
 
     async function saveCouponsModal() {
       const pendingCode = (document.getElementById('new-coupon-code')?.value || '').trim().toUpperCase().replace(/[^A-Z0-9\-_]/g, '');
-      const pendingPct = parseFloat(document.getElementById('new-coupon-pct')?.value);
-      if (pendingCode && !isNaN(pendingPct) && pendingPct > 0 && pendingPct <= 90) {
-        couponsDraft = couponsDraft.filter(x => x.code !== pendingCode);
-        couponsDraft.unshift({ code: pendingCode, pct: pendingPct, active: true });
-        document.getElementById('new-coupon-code').value = '';
-        document.getElementById('new-coupon-pct').value = '';
-        renderCouponsList();
+      if (pendingCode) {
+        addCouponToList();
       }
       try {
         const res = await api('/api/store/profile', {

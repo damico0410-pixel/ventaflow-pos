@@ -511,9 +511,9 @@
           <p id="payment-explain-text" class="text-xs text-slate-600 bg-slate-100/80 px-3.5 py-2.5 rounded-xl"></p>
         </div>
 
-        <!-- Coupon Box (Shown only if store configured coupons) -->
-        <div id="coupon-box-wrap" class="hidden pt-3 border-t border-slate-200/80 space-y-2">
-          <label class="text-xs font-extrabold uppercase tracking-wider text-slate-700 block">🎟️ ¿Tienes un Cupón de Descuento?</label>
+        <!-- Coupon Box (Always visible in checkout for great UX) -->
+        <div id="coupon-box-wrap" class="pt-3 border-t border-slate-200/80 space-y-2">
+          <label class="text-xs font-extrabold uppercase tracking-wider text-slate-700 block">🎟️ ¿Tienes un Cupón de Descuento o Envío Gratis?</label>
           <div class="flex gap-2">
             <input type="text" id="co-coupon-input" onkeydown="if(event.key==='Enter'){event.preventDefault();applyStoreCoupon();}" placeholder="Ingresa tu código..." class="flex-1 min-w-0 px-3.5 py-2 bg-slate-50 border border-slate-300 rounded-xl uppercase font-mono font-bold">
             <button type="button" onclick="applyStoreCoupon()" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-xl text-xs shrink-0">Aplicar</button>
@@ -811,7 +811,7 @@
         document.getElementById('lbl-rate-branch').innerText = Number(store.shipping_branch_rate) > 0 ? fmt(store.shipping_branch_rate) : (store.auto_correo_shipping !== false ? 'Seg. CP' : '');
 
         restoreSavedBuyerInfo();
-        document.getElementById('coupon-box-wrap')?.classList.toggle('hidden', !store.has_coupons);
+        document.getElementById('coupon-box-wrap')?.classList.remove('hidden');
         setupPaymentMethods();
         setDeliveryMethod('delivery');
         renderCategories();
