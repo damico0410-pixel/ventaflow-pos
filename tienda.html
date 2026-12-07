@@ -908,7 +908,7 @@
 
     function setDeliveryMethod(mode) {
       if (mode === 'pickup' && store?.allow_pickup) selectedDelivery = 'pickup';
-      else if (mode === 'branch' && Number(store?.shipping_branch_rate) > 0) selectedDelivery = 'branch';
+      else if (mode === 'branch' && (Number(store?.shipping_branch_rate) > 0 || store?.auto_correo_shipping !== false)) selectedDelivery = 'branch';
       else selectedDelivery = 'delivery';
 
       ['delivery', 'branch', 'pickup'].forEach(k => {
@@ -954,7 +954,9 @@
         provInp.required = true;
         if (emailInp) emailInp.required = true;
         if (emailStar) emailStar.classList.remove('hidden');
-        if (delExp) delExp.innerText = `📮 Enviamos tu paquete a la Sucursal de Correo Argentino más cercana que elijas (${fmt(store?.shipping_branch_rate || 0)}).`;
+        if (delExp) delExp.innerText = Number(store?.shipping_branch_rate) > 0
+          ? `📮 Enviamos tu paquete a la Sucursal de Correo Argentino más cercana que elijas (${fmt(store.shipping_branch_rate)}).`
+          : `📮 Enviamos tu paquete a la Sucursal de Correo Argentino que elijas (se cotiza automáticamente al ingresar tu CP y Provincia).`;
         loadCorreoAgenciesForCheckout();
       } else {
         addrWrap.classList.remove('hidden');
@@ -967,7 +969,11 @@
         provInp.required = true;
         if (emailInp) emailInp.required = true;
         if (emailStar) emailStar.classList.remove('hidden');
-        if (delExp) delExp.innerText = `🚚 Enviamos directamente a la puerta de tu domicilio (${Number(store?.shipping_flat_rate) > 0 ? fmt(store.shipping_flat_rate) : 'Sin cargo de envío'}).`;
+        if (delExp) delExp.innerText = Number(store?.shipping_flat_rate) > 0
+          ? `🚚 Enviamos directamente a la puerta de tu domicilio (${fmt(store.shipping_flat_rate)}).`
+          : (store?.auto_correo_shipping !== false
+            ? `🚚 Enviamos directamente a la puerta de tu domicilio (se cotiza automáticamente al ingresar tu CP y Provincia).`
+            : `🚚 Enviamos directamente a la puerta de tu domicilio (Sin cargo de envío).`);
       }
       updateCartBar();
       scheduleLiveShippingQuote();
