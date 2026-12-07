@@ -635,7 +635,7 @@
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div>
               <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 block">Circuito 100% Automatizado</span>
-              <p class="font-extrabold text-sm">Cola del Empacador: <span id="packer-queue-count" class="text-amber-300">0 pendientes</span></p>
+              <p class="font-extrabold text-sm">Cola del Empacador: <span id="packer-queue-count" class="text-amber-300">0 pendientes</span> <span id="sla-delay-pill" class="hidden ml-1.5 text-[10px] font-black px-2 py-0.5 rounded-full bg-rose-500 text-white">⏰ 0 demorados +24h</span></p>
             </div>
             <button type="button" onclick="syncCarrierOrdersNow()" id="btn-sync-ca" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-[11px] font-bold flex items-center gap-1.5">
               <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
@@ -674,6 +674,10 @@
               <button type="button" onclick="downloadBatchStickersPDF()" id="btn-batch-stickers" class="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-2xl shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
                 <i data-lucide="printer" class="w-4 h-4 text-amber-300 shrink-0"></i>
                 <span class="truncate">Pegatinas 58mm</span>
+              </button>
+              <button type="button" onclick="printBatchA4Labels()" class="py-2.5 px-3 bg-rose-50 hover:bg-rose-100 text-rose-950 font-extrabold rounded-2xl border border-rose-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
+                <span>🖨️</span>
+                <span class="truncate">Etiquetas A4 (4x Hoja)</span>
               </button>
               <button type="button" onclick="exportMiCorreoCSV()" class="py-2.5 px-3 bg-sky-50 hover:bg-sky-100 text-sky-950 font-extrabold rounded-2xl border border-sky-200 shadow-sm flex items-center justify-center gap-1.5 text-[11px]">
                 <span>📮</span>
@@ -4683,10 +4687,26 @@
         delivered: '✅ Entregado'
       };
 
+      const delayedCount = state.orders.filter(o =>
+        (o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing' || o.dispatch_status === 'packed')
+        && o.created_at && (Date.now() - new Date(o.created_at).getTime()) >= 24 * 3600 * 1000
+      ).length;
+      const slaPill = document.getElementById('sla-delay-pill');
+      if (slaPill) {
+        slaPill.innerText = `⏰ ${delayedCount} demorado${delayedCount === 1 ? '' : 's'} +24h`;
+        slaPill.classList.toggle('hidden', delayedCount <= 0);
+      }
+
       container.innerHTML = filtered.map(o => {
         const items = typeof o.items_json === 'string' ? JSON.parse(o.items_json) : [];
         const isPaid = o.payment_status === 'paid';
         const isCancelled = o.dispatch_status === 'cancelled';
+        const isUnshipped = (o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing' || o.dispatch_status === 'packed');
+        const ageHours = o.created_at ? Math.floor((Date.now() - new Date(o.created_at).getTime()) / 3600000) : 0;
+        const isSlaDelayed = isUnshipped && ageHours >= 24;
+        const slaBadge = isSlaDelayed
+          ? `<span class="text-[9px] font-black px-2 py-0.5 rounded-full bg-rose-600 text-white shadow-sm">⏰ Demorado +${ageHours}h</span>`
+          : '';
         const hasProof = !!o.transfer_proof_url;
         const safeId = esc(o.id);
         const delBadge = o.delivery_method === 'pickup'
@@ -4702,7 +4722,7 @@
           : '';
 
         return `
-          <div class="bg-white rounded-3xl p-4 border ${isCancelled ? 'border-slate-200 opacity-70' : 'border-purple-100'} shadow-sm space-y-2.5">
+          <div class="bg-white rounded-3xl p-4 border ${isCancelled ? 'border-slate-200 opacity-70' : (isSlaDelayed ? 'border-rose-300 ring-1 ring-rose-200' : 'border-purple-100')} shadow-sm space-y-2.5">
             <div class="flex items-start justify-between gap-2">
               <div class="min-w-0">
                 <div class="flex items-center gap-1.5 flex-wrap">
@@ -4711,6 +4731,7 @@
                   ${o.source === 'web_store' ? '<span class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-violet-100 text-violet-800">🌐 App Cliente</span>' : ''}
                   ${delBadge}
                   ${ca7Badge}
+                  ${slaBadge}
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isCancelled ? 'bg-rose-100 text-rose-800' : (isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800')}">
                     ${isCancelled ? 'Anulado ✕' : (isPaid ? 'Abonado ✅' : 'Pend. Abono ⏳')}
                   </span>
@@ -5476,31 +5497,90 @@
     }
 
     function openPickingListModal() {
-      const pendingOrders = state.orders.filter(o => o.dispatch_status === 'to_prepare');
+      const pendingOrders = state.orders.filter(o => o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing');
       const map = new Map();
       pendingOrders.forEach(o => {
         const items = typeof o.items_json === 'string' ? JSON.parse(o.items_json) : [];
         items.forEach(i => {
-          const k = i.productName || 'Producto';
+          const k = (i.productName || 'Producto').split(' [')[0].trim();
           map.set(k, (map.get(k) || 0) + (Number(i.quantity) || 1));
         });
       });
       const sub = document.getElementById('picking-subtitle');
       const box = document.getElementById('picking-items-box');
-      if (sub) sub.innerText = `${pendingOrders.length} pedidos pendientes de armado`;
+      const totalUnits = [...map.values()].reduce((s, n) => s + n, 0);
+      if (sub) sub.innerText = `${pendingOrders.length} pedidos pendientes · ${totalUnits} unidades totales a buscar`;
       if (!map.size) {
-        box.innerHTML = '<p class="text-center text-slate-400 py-8">🎉 No hay pedidos pendientes "Por Preparar".</p>';
+        box.innerHTML = '<p class="text-center text-slate-400 py-8">🎉 No hay pedidos pendientes "Por Preparar" o "Armando".</p>';
       } else {
         const sorted = [...map.entries()].sort((a, b) => b[1] - a[1]);
-        box.innerHTML = sorted.map(([name, qty]) => `
-          <div class="p-2.5 rounded-2xl bg-purple-50/50 border border-purple-100 flex items-center justify-between gap-2">
-            <span class="font-bold text-slate-800 truncate">${esc(name)}</span>
-            <span class="px-2.5 py-0.5 rounded-xl bg-purple-600 text-white font-black text-xs shrink-0">${qty} unid.</span>
+        window._lastPickingSorted = sorted;
+        box.innerHTML = `
+          <div class="flex justify-end pb-1">
+            <button type="button" onclick="printPickingListSheet()" class="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-xl text-[11px]">🖨️ Imprimir Hoja de Picking</button>
           </div>
+        ` + sorted.map(([name, qty]) => `
+          <label class="p-2.5 rounded-2xl bg-purple-50/50 border border-purple-100 flex items-center justify-between gap-2 cursor-pointer">
+            <span class="flex items-center gap-2 min-w-0">
+              <input type="checkbox" class="w-4 h-4 accent-emerald-600 shrink-0">
+              <span class="font-bold text-slate-800 truncate">${esc(name)}</span>
+            </span>
+            <span class="px-2.5 py-0.5 rounded-xl bg-purple-600 text-white font-black text-xs shrink-0">${qty} unid.</span>
+          </label>
         `).join('');
       }
       document.getElementById('modal-picking-list').classList.remove('hidden');
       lucide.createIcons();
+    }
+
+    function printPickingListSheet() {
+      const sorted = window._lastPickingSorted || [];
+      if (!sorted.length) return;
+      const w = window.open('', '_blank');
+      if (!w) { alert('Habilita las ventanas emergentes para imprimir.'); return; }
+      const storeName = esc(state.profile?.name || 'VentaFlow POS');
+      const rows = sorted.map(([n, q]) => `<tr><td style="width:28px;text-align:center;font-size:16px">☐</td><td style="font-weight:700">${esc(n)}</td><td style="text-align:right;font-weight:900;font-size:15px">${q} u.</td></tr>`).join('');
+      w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Hoja de Picking</title><style>body{font-family:Arial,sans-serif;padding:24px;color:#0f172a}h1{font-size:18px;margin:0 0 4px}p{font-size:12px;color:#475569;margin:0 0 16px}table{width:100%;border-collapse:collapse}td,th{border:1px solid #cbd5e1;padding:8px 10px;font-size:13px}th{background:#f1f5f9;text-align:left}</style></head><body><h1>📋 Hoja de Picking Consolidada — ${storeName}</h1><p>Fecha: ${new Date().toLocaleString('es-AR')} · Busca todos los artículos juntos en estantería y tilda cada casilla.</p><table><thead><tr><th>OK</th><th>Artículo / Variante</th><th style="text-align:right">Cant. Total</th></tr></thead><tbody>${rows}</tbody></table><script>window.onload=()=>window.print();<\/script></body></html>`);
+      w.document.close();
+    }
+
+    function printBatchA4Labels() {
+      const targets = state.orders.filter(o => o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing' || o.dispatch_status === 'packed').slice(0, 40);
+      if (!targets.length) {
+        alert('No hay pedidos pendientes o empacados para imprimir etiquetas A4.');
+        return;
+      }
+      const w = window.open('', '_blank');
+      if (!w) { alert('Habilita las ventanas emergentes para imprimir las etiquetas.'); return; }
+      const remName = esc(state.profile?.name || 'Comercio');
+      const remMeta = esc([state.profile?.address, state.profile?.origin_postal_code ? 'CP ' + state.profile.origin_postal_code : '', state.profile?.phone].filter(Boolean).join(' • '));
+      const cards = targets.map(o => {
+        const items = typeof o.items_json === 'string' ? JSON.parse(o.items_json) : [];
+        const resumen = items.map(i => `${Number(i.quantity)}x ${(i.productName || '').split(' [')[0]}`).join(', ').slice(0, 120);
+        const mod = o.delivery_method === 'branch' ? 'SUCURSAL CORREO ARGENTINO' : (o.delivery_method === 'pickup' ? 'RETIRO EN LOCAL' : 'ENVÍO A DOMICILIO');
+        return `
+          <div class="lbl">
+            <div class="top">
+              <span class="mod">${mod}</span>
+              <span class="fol">${esc(o.folio_number)} · ${esc(o.tracking_code)}</span>
+            </div>
+            <div class="dest">
+              <div class="lbl-t">DESTINATARIO</div>
+              <div class="name">${esc(o.customer_name)}</div>
+              <div class="addr">${esc(o.customer_address || o.branch_name || 'Sin dirección')}</div>
+              <div class="cp-row">
+                <span class="cp">CP ${esc(o.customer_postal_code || '----')}</span>
+                <span class="prov">${esc([o.customer_city, o.customer_province].filter(Boolean).join(', '))}</span>
+              </div>
+              <div class="contact">Tel: ${esc(o.customer_phone || '-')} ${o.customer_email ? ' · ' + esc(o.customer_email) : ''}</div>
+            </div>
+            <div class="items"><strong>Contenido:</strong> ${esc(resumen)}</div>
+            <div class="rem"><strong>Remitente:</strong> ${remName}${remMeta ? ' — ' + remMeta : ''}</div>
+          </div>
+        `;
+      }).join('');
+      w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Etiquetas A4 4-en-1</title><style>@page{size:A4;margin:8mm}body{font-family:Arial,sans-serif;margin:0;color:#0f172a}.grid{display:grid;grid-template-columns:1fr 1fr;gap:8mm}.lbl{border:2px dashed #334155;border-radius:10px;padding:10px 12px;height:128mm;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;page-break-inside:avoid}.top{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:6px}.mod{font-size:10px;font-weight:900;background:#0f172a;color:#fff;padding:3px 7px;border-radius:5px}.fol{font-family:monospace;font-size:11px;font-weight:900}.lbl-t{font-size:9px;font-weight:800;color:#64748b;letter-spacing:1px;margin-top:6px}.name{font-size:18px;font-weight:900;margin:3px 0}.addr{font-size:13px;font-weight:700;line-height:1.3}.cp-row{display:flex;align-items:center;gap:8px;margin-top:8px}.cp{font-size:20px;font-weight:900;border:2px solid #0f172a;padding:2px 8px;border-radius:6px}.prov{font-size:13px;font-weight:800}.contact{font-size:11px;color:#334155;margin-top:6px}.items{font-size:10px;background:#f8fafc;border:1px solid #cbd5e1;padding:5px 7px;border-radius:6px}.rem{font-size:10px;color:#475569;border-top:1px solid #cbd5e1;padding-top:5px}</style></head><body><div class="grid">${cards}</div><script>window.onload=()=>window.print();<\/script></body></html>`);
+      w.document.close();
     }
 
     function closePickingListModal() {
