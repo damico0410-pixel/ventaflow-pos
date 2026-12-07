@@ -809,6 +809,7 @@ def init_db():
             cost_price REAL DEFAULT 0,
             category TEXT DEFAULT 'General',
             subcategory TEXT DEFAULT '',
+            categories_json TEXT DEFAULT '[]',
             weight_grams INTEGER DEFAULT 20,
             stock INTEGER DEFAULT 10,
             min_stock INTEGER DEFAULT 3,
@@ -956,6 +957,7 @@ def init_db():
         "ALTER TABLE products ADD COLUMN image_url TEXT DEFAULT ''",
         "ALTER TABLE products ADD COLUMN variants_json TEXT DEFAULT '[]'",
         "ALTER TABLE products ADD COLUMN subcategory TEXT DEFAULT ''",
+        "ALTER TABLE products ADD COLUMN categories_json TEXT DEFAULT '[]'",
         "ALTER TABLE products ADD COLUMN weight_grams INTEGER DEFAULT 20",
         "ALTER TABLE store_profiles ADD COLUMN categories_json TEXT DEFAULT '[]'",
         "ALTER TABLE store_profiles ADD COLUMN auto_correo_shipping INTEGER DEFAULT 1",
@@ -1467,6 +1469,33 @@ def compute_zone_shipping_rate(profile_row, delivery_method: str, dest_province:
     if reg_r > 0 and prov_norm in regional_set:
         return reg_r
     return flat
+
+
+def sanitize_product_categories(raw_list, primary_cat='General', primary_sub=''):
+    out = []
+    seen = set()
+    p_cat = (str(primary_cat or '').strip()[:60]) or 'General'
+    p_sub = str(primary_sub or '').strip()[:60]
+    first_key = f"{p_cat.lower()}|{p_sub.lower()}"
+    seen.add(first_key)
+    out.append({'category': p_cat, 'subcategory': p_sub})
+    if isinstance(raw_list, list):
+        for item in raw_list[:8]:
+            if isinstance(item, str):
+                c_nm = item.strip()[:60]
+                s_nm = ''
+            elif isinstance(item, dict):
+                c_nm = str(item.get('category') or item.get('name') or '').strip()[:60]
+                s_nm = str(item.get('subcategory') or '').strip()[:60]
+            else:
+                continue
+            if not c_nm:
+                continue
+            k = f"{c_nm.lower()}|{s_nm.lower()}"
+            if k not in seen:
+                seen.add(k)
+                out.append({'category': c_nm, 'subcategory': s_nm})
+    return out, out[0]['category'], out[0]['subcategory']
 
 
 def sanitize_wholesale_tiers(raw_tiers, fallback_min=0, fallback_price=0.0):
@@ -3644,7 +3673,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 products = conn.execute(
-                    'SELECT id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, category, subcategory, weight_grams, stock, min_stock, image_url, gallery_json, variants_json FROM products WHERE user_id = ? ORDER BY category ASC, name ASC',
+                    'SELECT id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, category, subcategory, categories_json, weight_grams, stock, min_stock, image_url, gallery_json, variants_json FROM products WHERE user_id = ? ORDER BY category ASC, name ASC',
                     (owner['id'],)
                 ).fetchall()
                 pub_prods = []
@@ -3675,10 +3704,18 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         raw_wt = []
                     wt_clean, _, _ = sanitize_wholesale_tiers(raw_wt, pd.get('wholesale_min_qty') or 0, pd.get('wholesale_price') or 0)
                     pd['wholesale_tiers'] = wt_clean
+                    try:
+                        raw_pcats = json.loads(pd.get('categories_json') or '[]')
+                    except Exception:
+                        raw_pcats = []
+                    pcats_clean, _, _ = sanitize_product_categories(raw_pcats, pd.get('category') or 'General', pd.get('subcategory') or '')
+                    pd['categories'] = pcats_clean
                     del pd['variants_json']
                     del pd['gallery_json']
                     if 'wholesale_tiers_json' in pd:
                         del pd['wholesale_tiers_json']
+                    if 'categories_json' in pd:
+                        del pd['categories_json']
                     pub_prods.append(pd)
 
                 mp_tok = decrypt_secret(profile['mp_access_token'], conn)
@@ -4506,9 +4543,14 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     body.get('wholesale_min_qty') or 0,
                     body.get('wholesale_price') or 0
                 )
+                pcats_list, prim_cat, prim_sub = sanitize_product_categories(
+                    body.get('categories'),
+                    body.get('category') or 'General',
+                    body.get('subcategory') or ''
+                )
                 conn.execute(
-                    '''INSERT INTO products (id, user_id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, cost_price, category, subcategory, weight_grams, stock, min_stock, barcode, sku, image_url, gallery_json, variants_json, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    '''INSERT INTO products (id, user_id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, cost_price, category, subcategory, categories_json, weight_grams, stock, min_stock, barcode, sku, image_url, gallery_json, variants_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                     (
                         pid, user['id'],
                         prod_name,
@@ -4519,8 +4561,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         wt_first_price,
                         json.dumps(wt_tiers, ensure_ascii=False),
                         max(0.0, float(body.get('cost_price') or 0)),
-                        (body.get('category') or 'General').strip()[:60],
-                        (body.get('subcategory') or '').strip()[:60],
+                        prim_cat,
+                        prim_sub,
+                        json.dumps(pcats_list, ensure_ascii=False),
                         max(1, min(50000, int(body.get('weight_grams') or 20))),
                         stock_val,
                         max(0, int(body.get('min_stock') or 3)),
@@ -6663,7 +6706,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if variants is not None and len(variants) > 0:
                     stock_val = sum(max(0, int(v.get('stock') or 0)) for v in variants)
 
-                existing = conn.execute('SELECT description, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, subcategory, weight_grams, image_url, gallery_json, variants_json FROM products WHERE id = ? AND user_id = ?', (pid, user['id'])).fetchone()
+                existing = conn.execute('SELECT description, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, category, subcategory, categories_json, weight_grams, image_url, gallery_json, variants_json FROM products WHERE id = ? AND user_id = ?', (pid, user['id'])).fetchone()
                 if not existing:
                     self.send_json(404, {'error': 'Producto no encontrado'})
                     return
@@ -6717,10 +6760,20 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 subcat_val = (body.get('subcategory') or '').strip()[:60] if 'subcategory' in body else (existing['subcategory'] if 'subcategory' in existing.keys() else '')
+                raw_cat_in = (body.get('category') or existing['category'] or 'General').strip()[:60]
+                if 'categories' in body and isinstance(body['categories'], list):
+                    pcats_list, prim_cat, prim_sub = sanitize_product_categories(body['categories'], raw_cat_in, subcat_val)
+                else:
+                    try:
+                        ex_pcats = json.loads((existing['categories_json'] if 'categories_json' in existing.keys() else '[]') or '[]')
+                    except Exception:
+                        ex_pcats = []
+                    extra_only = ex_pcats[1:] if isinstance(ex_pcats, list) and len(ex_pcats) > 1 else []
+                    pcats_list, prim_cat, prim_sub = sanitize_product_categories(extra_only, raw_cat_in, subcat_val)
                 weight_val = max(1, min(50000, int(body.get('weight_grams') or 20))) if 'weight_grams' in body else (int(existing['weight_grams'] or 20) if 'weight_grams' in existing.keys() else 20)
                 conn.execute(
                     '''UPDATE products
-                       SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ?, category = ?, subcategory = ?, weight_grams = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?
+                       SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ?, category = ?, subcategory = ?, categories_json = ?, weight_grams = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?
                        WHERE id = ? AND user_id = ?''',
                     (
                         prod_name,
@@ -6731,8 +6784,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         w_price_val,
                         wt_json,
                         max(0.0, float(body.get('cost_price') or 0)),
-                        (body.get('category') or 'General').strip()[:60],
-                        subcat_val or '',
+                        prim_cat,
+                        prim_sub or '',
+                        json.dumps(pcats_list, ensure_ascii=False),
                         weight_val,
                         stock_val,
                         max(0, int(body.get('min_stock') or 3)),

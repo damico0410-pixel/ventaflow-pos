@@ -1109,9 +1109,25 @@
       }
     }
 
+    function getProductCategoriesList(p) {
+      const raw = Array.isArray(p?.categories) ? p.categories : [];
+      const pCat = (p?.category || 'General').trim() || 'General';
+      const pSub = (p?.subcategory || '').trim();
+      const out = [{ category: pCat, subcategory: pSub }];
+      const seen = new Set([`${pCat.toLowerCase()}|${pSub.toLowerCase()}`]);
+      raw.forEach(item => {
+        const c = String(item?.category || item || '').trim();
+        const s = String(item?.subcategory || '').trim();
+        if (!c) return;
+        const k = `${c.toLowerCase()}|${s.toLowerCase()}`;
+        if (!seen.has(k)) { seen.add(k); out.push({ category: c, subcategory: s }); }
+      });
+      return out;
+    }
+
     function renderCategories() {
       const savedCats = Array.isArray(store?.categories) ? store.categories.map(c => c?.name).filter(Boolean) : [];
-      const prodCats = products.map(p => p.category || 'General');
+      const prodCats = products.flatMap(p => getProductCategoriesList(p).map(x => x.category));
       const cats = ['Todos', ...new Set([...savedCats, ...prodCats])];
       document.getElementById('st-categories').innerHTML = cats.map((c, idx) => `
         <button type="button" onclick="selectCatByIdx(${idx})" class="px-4 py-2 rounded-full text-xs sm:text-sm font-semibold shrink-0 transition-all ${activeCategory === c ? 'bg-slate-950 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'}">
@@ -1135,7 +1151,7 @@
       }
       const savedMatch = (Array.isArray(store?.categories) ? store.categories : []).find(c => String(c?.name || '').toLowerCase() === activeCategory.toLowerCase());
       const savedSubs = Array.isArray(savedMatch?.subcategories) ? savedMatch.subcategories : [];
-      const prodSubs = products.filter(p => (p.category || 'General') === activeCategory && (p.subcategory || '').trim()).map(p => p.subcategory.trim());
+      const prodSubs = products.flatMap(p => getProductCategoriesList(p).filter(x => x.category === activeCategory && x.subcategory).map(x => x.subcategory));
       const subs = [...new Set([...savedSubs, ...prodSubs])];
       if (!subs.length) {
         activeSubcategory = 'Todas';
@@ -1171,10 +1187,14 @@
       const sortMode = document.getElementById('st-sort')?.value || 'default';
 
       let filtered = products.filter(p => {
-        if (activeCategory !== 'Todos' && (p.category || 'General') !== activeCategory) return false;
-        if (activeCategory !== 'Todos' && activeSubcategory !== 'Todas' && (p.subcategory || '').trim() !== activeSubcategory) return false;
+        const pCats = getProductCategoriesList(p);
+        if (activeCategory !== 'Todos') {
+          const catMatches = pCats.filter(x => x.category === activeCategory);
+          if (!catMatches.length) return false;
+          if (activeSubcategory !== 'Todas' && !catMatches.some(x => x.subcategory === activeSubcategory)) return false;
+        }
         if (wholesaleViewMode && !(Number(p.wholesale_price) > 0 && Number(p.wholesale_price) < Number(p.price))) return false;
-        if (q && !(String(p.name || '').toLowerCase().includes(q) || String(p.category || '').toLowerCase().includes(q) || String(p.subcategory || '').toLowerCase().includes(q) || String(p.description || '').toLowerCase().includes(q))) return false;
+        if (q && !(String(p.name || '').toLowerCase().includes(q) || pCats.some(x => x.category.toLowerCase().includes(q) || x.subcategory.toLowerCase().includes(q)) || String(p.description || '').toLowerCase().includes(q))) return false;
         return true;
       });
 

@@ -1770,6 +1770,18 @@
           <datalist id="pos-subcategories-datalist"></datalist>
         </div>
       </div>
+      <!-- Categorías Adicionales (Multi-categoría: ej. Maquillaje + Skincare) -->
+      <div class="p-2.5 rounded-2xl bg-sky-50/60 border border-sky-200 space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-bold text-sky-950 text-[10px]">🏷️ Categorías adicionales (Opc. — se verá en todas las que agregues)</span>
+        </div>
+        <div class="flex gap-1.5">
+          <input type="text" id="prod-extra-cat-inp" list="pos-categories-datalist" placeholder="Otra categoría (ej: Skincare)" class="flex-1 min-w-0 px-2.5 py-1.5 bg-white border border-sky-200 rounded-xl text-[11px]">
+          <input type="text" id="prod-extra-sub-inp" placeholder="Subcat. opc." class="w-24 shrink-0 px-2 py-1.5 bg-white border border-sky-200 rounded-xl text-[11px]">
+          <button type="button" onclick="addProductExtraCategory()" class="px-2.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-extrabold rounded-xl text-[10px] shrink-0">+ Sumar</button>
+        </div>
+        <div id="prod-extra-cats-chips" class="flex flex-wrap gap-1"></div>
+      </div>
       <div>
         <div class="flex items-center justify-between">
           <label class="font-bold text-slate-700 block">Código de Barras / SKU</label>
@@ -6412,16 +6424,36 @@
       } catch (err) { alert(err.message); }
     }
 
+    function parseProductAllCategories(p) {
+      let arr = [];
+      try {
+        arr = typeof p?.categories_json === 'string' ? JSON.parse(p.categories_json || '[]') : (Array.isArray(p?.categories) ? p.categories : []);
+        if (!Array.isArray(arr)) arr = [];
+      } catch { arr = []; }
+      const pCat = (p?.category || 'General').trim() || 'General';
+      const pSub = (p?.subcategory || '').trim();
+      const out = [{ category: pCat, subcategory: pSub }];
+      const seen = new Set([`${pCat.toLowerCase()}|${pSub.toLowerCase()}`]);
+      arr.forEach(item => {
+        const c = String(item?.category || item || '').trim();
+        const s = String(item?.subcategory || '').trim();
+        if (!c) return;
+        const k = `${c.toLowerCase()}|${s.toLowerCase()}`;
+        if (!seen.has(k)) { seen.add(k); out.push({ category: c, subcategory: s }); }
+      });
+      return out;
+    }
+
     function renderCatalogList() {
       const container = document.getElementById('catalog-products-list');
       const isStaff = currentUser && currentUser.scope === 'staff';
       const q = (document.getElementById('catalog-search')?.value || '').toLowerCase().trim();
 
-      // Poblar chips de categoría con contadores + datalist de autocompletado
+      // Poblar chips de categoría con contadores (incluyendo multi-categorías) + datalist de autocompletado
       const catCounts = new Map();
       state.products.forEach(p => {
-        const c = (p.category || 'General').trim() || 'General';
-        catCounts.set(c, (catCounts.get(c) || 0) + 1);
+        const pCats = [...new Set(parseProductAllCategories(p).map(x => x.category))];
+        pCats.forEach(c => catCounts.set(c, (catCounts.get(c) || 0) + 1));
       });
       const catChipsEl = document.getElementById('catalog-category-chips');
       const activeCat = state.categoryFilter || 'ALL';
@@ -6438,7 +6470,7 @@
       }
 
       const filtered = state.products.filter(p => {
-        if (activeCat !== 'ALL' && ((p.category || 'General').trim() || 'General') !== activeCat) return false;
+        if (activeCat !== 'ALL' && !parseProductAllCategories(p).some(x => x.category === activeCat)) return false;
         if (q && !(p.name.toLowerCase().includes(q) || (p.barcode || '').toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q))) return false;
         const st = Number(p.stock) || 0, min = Number(p.min_stock) || 3;
         if (state.stockFilter === 'low') return st > 0 && st <= min;
@@ -6472,7 +6504,7 @@
                 ${thumb}
                 <div class="min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap"><p class="font-bold text-slate-800 truncate">${esc(p.name)}</p>${badge}${wlPill}</div>
-                  <p class="text-[10px] text-slate-400 truncate">${esc(p.category || 'General')}${p.subcategory ? ' › ' + esc(p.subcategory) : ''} ${p.barcode ? '• ' + esc(p.barcode) : ''}</p>
+                  <p class="text-[10px] text-slate-400 truncate">${parseProductAllCategories(p).map(x => esc(x.category) + (x.subcategory ? ' › ' + esc(x.subcategory) : '')).join(' · ')} ${p.barcode ? '• ' + esc(p.barcode) : ''}</p>
                   ${vars.length ? `<p class="text-[10px] text-purple-700 font-semibold truncate">Variantes: ${vars.map(v => `${esc(v.name)} (${Number(v.stock)})`).join(', ')}</p>` : ''}
                   ${(() => {
                     const wt = parseProductWholesaleTiers(p).filter(t => t.price > 0 && t.price < price);
@@ -6853,6 +6885,7 @@
       prodGalleryDraft = [];
       productVariantsDraft = [];
       productWholesaleTiersDraft = [];
+      productExtraCategoriesDraft = [];
       document.getElementById('prod-modal-title').innerText = 'Añadir Producto';
       document.getElementById('prod-name').value = '';
       if (document.getElementById('prod-description')) document.getElementById('prod-description').value = '';
@@ -6861,6 +6894,9 @@
       if (document.getElementById('prod-compare-price')) document.getElementById('prod-compare-price').value = '';
       document.getElementById('prod-category').value = '';
       if (document.getElementById('prod-subcategory')) document.getElementById('prod-subcategory').value = '';
+      if (document.getElementById('prod-extra-cat-inp')) document.getElementById('prod-extra-cat-inp').value = '';
+      if (document.getElementById('prod-extra-sub-inp')) document.getElementById('prod-extra-sub-inp').value = '';
+      renderProductExtraCategoriesDraft();
       syncProductSubcategoryDatalist();
       document.getElementById('prod-stock').value = '10';
       document.getElementById('prod-min-stock').value = '3';
@@ -6876,6 +6912,42 @@
     }
 
     let productWholesaleTiersDraft = [];
+    let productExtraCategoriesDraft = [];
+
+    function addProductExtraCategory() {
+      const cInp = document.getElementById('prod-extra-cat-inp');
+      const sInp = document.getElementById('prod-extra-sub-inp');
+      const c = (cInp?.value || '').trim();
+      const s = (sInp?.value || '').trim();
+      if (!c) return;
+      const key = `${c.toLowerCase()}|${s.toLowerCase()}`;
+      if (!productExtraCategoriesDraft.some(x => `${x.category.toLowerCase()}|${(x.subcategory || '').toLowerCase()}` === key)) {
+        productExtraCategoriesDraft.push({ category: c, subcategory: s });
+      }
+      if (cInp) cInp.value = '';
+      if (sInp) sInp.value = '';
+      renderProductExtraCategoriesDraft();
+    }
+
+    function removeProductExtraCategory(idx) {
+      productExtraCategoriesDraft.splice(idx, 1);
+      renderProductExtraCategoriesDraft();
+    }
+
+    function renderProductExtraCategoriesDraft() {
+      const box = document.getElementById('prod-extra-cats-chips');
+      if (!box) return;
+      if (!productExtraCategoriesDraft.length) {
+        box.innerHTML = '<span class="text-[10px] text-slate-400 italic">Solo en la categoría principal.</span>';
+        return;
+      }
+      box.innerHTML = productExtraCategoriesDraft.map((x, idx) => `
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-100 text-sky-950 font-bold text-[10px]">
+          <span>🏷️ ${esc(x.category)}${x.subcategory ? ' › ' + esc(x.subcategory) : ''}</span>
+          <button type="button" onclick="removeProductExtraCategory(${idx})" class="text-rose-600 font-black">×</button>
+        </span>
+      `).join('');
+    }
 
     function parseProductWholesaleTiers(p) {
       let arr = [];
@@ -6938,6 +7010,7 @@
       try { prodGalleryDraft = JSON.parse(p.gallery_json || '[]'); if (!Array.isArray(prodGalleryDraft)) prodGalleryDraft = []; } catch (e) { prodGalleryDraft = []; }
       productVariantsDraft = parseProductVariants(p).map(v => ({ name: v.name, stock: Number(v.stock) || 0 }));
       productWholesaleTiersDraft = parseProductWholesaleTiers(p);
+      productExtraCategoriesDraft = parseProductAllCategories(p).slice(1);
       document.getElementById('prod-modal-title').innerText = 'Editar Producto';
       document.getElementById('prod-name').value = p.name || '';
       if (document.getElementById('prod-description')) document.getElementById('prod-description').value = p.description || '';
@@ -6946,6 +7019,9 @@
       if (document.getElementById('prod-compare-price')) document.getElementById('prod-compare-price').value = p.compare_price || '';
       document.getElementById('prod-category').value = p.category || '';
       if (document.getElementById('prod-subcategory')) document.getElementById('prod-subcategory').value = p.subcategory || '';
+      if (document.getElementById('prod-extra-cat-inp')) document.getElementById('prod-extra-cat-inp').value = '';
+      if (document.getElementById('prod-extra-sub-inp')) document.getElementById('prod-extra-sub-inp').value = '';
+      renderProductExtraCategoriesDraft();
       syncProductSubcategoryDatalist();
       document.getElementById('prod-stock').value = p.stock ?? 0;
       document.getElementById('prod-min-stock').value = p.min_stock ?? 3;
@@ -6999,6 +7075,7 @@
         wholesale_price: cleanTiers.length ? cleanTiers[0].price : 0,
         category: document.getElementById('prod-category').value.trim() || 'General',
         subcategory: document.getElementById('prod-subcategory')?.value.trim() || '',
+        categories: productExtraCategoriesDraft,
         stock: parseInt(document.getElementById('prod-stock').value) || 0,
         min_stock: parseInt(document.getElementById('prod-min-stock').value) || 3,
         weight_grams: Math.max(1, parseInt(document.getElementById('prod-weight-grams')?.value) || 20),
