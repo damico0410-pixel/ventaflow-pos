@@ -4830,6 +4830,15 @@
         return true;
       });
 
+      // Priorización automática: pedidos ABONADOS pendientes de armado/despacho van primero en la cola
+      const isActivePending = st => st === 'to_prepare' || st === 'preparing' || st === 'packed';
+      filtered.sort((a, b) => {
+        const aPrio = (a.payment_status === 'paid' && isActivePending(a.dispatch_status)) ? 0 : 1;
+        const bPrio = (b.payment_status === 'paid' && isActivePending(b.dispatch_status)) ? 0 : 1;
+        if (aPrio !== bPrio) return aPrio - bPrio;
+        return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+      });
+
       if (!filtered.length) {
         container.innerHTML = '<div class="col-span-full text-center py-8 bg-white rounded-3xl border border-purple-100 text-slate-400">No hay pedidos en esta categoría.</div>';
         return;
@@ -4889,6 +4898,7 @@
                   ${delBadge}
                   ${ca7Badge}
                   ${slaBadge}
+                  ${isPaid && isUnshipped ? '<span class="text-[9px] font-black px-2 py-0.5 rounded-full bg-emerald-600 text-white shadow-sm">⚡ Prioridad Abonado</span>' : ''}
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${isCancelled ? 'bg-rose-100 text-rose-800' : (isPaid ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800')}">
                     ${isCancelled ? 'Anulado ✕' : (isPaid ? 'Abonado ✅' : 'Pend. Abono ⏳')}
                   </span>
@@ -4922,7 +4932,9 @@
                   <button onclick="sendDispatchWhatsApp('${safeId}', 'pay')" class="px-2.5 py-1 bg-amber-100 text-amber-900 font-bold rounded-xl text-[10px]">💬 Cobrar WA</button>
                   <button onclick="verifyOrderPaymentMP('${safeId}')" class="px-2.5 py-1 bg-indigo-100 text-indigo-800 font-bold rounded-xl text-[10px]">🔄 Verificar MP</button>
                   <button onclick="markOrderPaid('${safeId}')" class="px-2.5 py-1 bg-emerald-100 text-emerald-800 font-bold rounded-xl text-[10px]">✅ Abonado</button>
-                ` : ''}
+                ` : `
+                  ${!(currentUser && currentUser.scope === 'staff') ? `<button onclick="revertOrderPaymentWithMPCheck('${safeId}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold rounded-xl text-[10px]" title="Comprobar en Mercado Pago si fue abonado o revertir a Pendiente">↩️ Revisar/Revertir Pago</button>` : ''}
+                `}
                 <button onclick="copyOrderForCorreo('${safeId}')" class="px-2.5 py-1 bg-sky-50 text-sky-900 border border-sky-200 font-bold rounded-xl text-[10px]" title="Copiar destinatario y CP para pegar en Correo Argentino">📋 Copiar p/ Correo</button>
                 ${(o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing') ? `<button onclick="openPackVerifyModal('${safeId}')" class="px-2.5 py-1 bg-emerald-100 text-emerald-950 font-extrabold rounded-xl text-[10px]">📸 Armar / Foto</button>` : ''}
                 ${o.packing_photo_url ? `<span class="px-2 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold rounded-xl text-[10px]">📸 Con foto</span>` : ''}
@@ -4944,9 +4956,10 @@
     let packOpenPhotoData = '';
 
     function openNextPendingPackOrder() {
-      const fifo = [...state.orders].reverse().find(o =>
+      const pending = [...state.orders].reverse().filter(o =>
         o.dispatch_status === 'preparing' || o.dispatch_status === 'to_prepare'
       );
+      const fifo = pending.find(o => o.payment_status === 'paid') || pending[0];
       if (!fifo) {
         showQuickToast('¡Excelente! No quedan pedidos pendientes por armar', '🎉');
         return;
@@ -5822,8 +5835,55 @@
 
     async function markOrderPaid(id) {
       const o = state.orders.find(x => x.id === id);
-      await updateOrderStatus(id, { payment_status: 'paid' });
-      if (o) triggerPaymentToast(o.customer_name, o.total);
+      if (!o) return;
+      try {
+        const res = await api(`/api/orders/${id}/verify-revert-payment`, {
+          method: 'POST',
+          body: JSON.stringify({ target_status: 'paid', force: false })
+        });
+        if (res && res.order) {
+          const idx = state.orders.findIndex(x => x.id === id);
+          if (idx >= 0) state.orders[idx] = res.order;
+        }
+        updatePendingDispatchBadge();
+        renderDispatchesList();
+        triggerPaymentToast(o.customer_name, o.total);
+      } catch (err) {
+        if (confirm(`${err.message}\n\n¿Querés aprobarlo manualmente de todas formas (ej. abonó por otro medio)?`)) {
+          const res2 = await api(`/api/orders/${id}/verify-revert-payment`, {
+            method: 'POST',
+            body: JSON.stringify({ target_status: 'paid', force: true })
+          });
+          if (res2 && res2.order) {
+            const idx = state.orders.findIndex(x => x.id === id);
+            if (idx >= 0) state.orders[idx] = res2.order;
+          }
+          updatePendingDispatchBadge();
+          renderDispatchesList();
+          triggerPaymentToast(o.customer_name, o.total);
+        }
+      }
+    }
+
+    async function revertOrderPaymentWithMPCheck(id) {
+      const o = state.orders.find(x => x.id === id);
+      if (!o) return;
+      if (!confirm(`¿Comprobar en Mercado Pago y revertir el pago del pedido ${o.folio_number} a Pendiente si no fue abonado?`)) return;
+      try {
+        const res = await api(`/api/orders/${id}/verify-revert-payment`, {
+          method: 'POST',
+          body: JSON.stringify({ target_status: 'pending' })
+        });
+        if (res && res.order) {
+          const idx = state.orders.findIndex(x => x.id === id);
+          if (idx >= 0) state.orders[idx] = res.order;
+        }
+        updatePendingDispatchBadge();
+        renderDispatchesList();
+        showQuickToast(`Pedido ${o.folio_number} revertido a Pendiente de abono`, '↩️');
+      } catch (err) {
+        alert(err.message);
+      }
     }
 
     async function verifyOrderPaymentMP(id) {

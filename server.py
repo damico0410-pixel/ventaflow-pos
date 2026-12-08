@@ -5179,6 +5179,97 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        # Verificación real contra Mercado Pago antes de aprobar o revertir el estado de pago
+        if path.startswith('/api/orders/') and path.endswith('/verify-revert-payment'):
+            order_id = path.split('/')[3]
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn, owner_only=True)
+                if not user:
+                    return
+                order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (order_id, user['id'])).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                target_st = str(body.get('target_status') or 'pending').strip().lower()
+                if target_st not in ('paid', 'pending'):
+                    self.send_json(400, {'error': 'Estado de pago objetivo inválido.'})
+                    return
+                force_manual = bool(body.get('force'))
+                profile = conn.execute('SELECT mp_access_token FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
+                mp_token = decrypt_secret(profile['mp_access_token'], conn) if profile else ''
+                is_mp_order = (order['payment_method'] == 'mercadopago') or bool(order['mp_payment_id']) or bool(order['mp_payment_link'])
+
+                mp_found_valid = False
+                mp_found_id = ''
+                mp_found_amt = 0.0
+                mp_checked = False
+                if mp_token and is_mp_order:
+                    mp_checked = True
+                    try:
+                        if order['mp_payment_id']:
+                            st_c, pdata = mp_api_request('GET', f"/v1/payments/{order['mp_payment_id']}", mp_token)
+                            if st_c == 200 and is_valid_order_mp_payment(conn, order, pdata, pdata.get('id')):
+                                mp_found_valid = True
+                                mp_found_id = str(pdata.get('id') or '')
+                                mp_found_amt = float(pdata.get('transaction_amount') or 0)
+                        if not mp_found_valid:
+                            st_s, sres = mp_api_request('GET', f"/v1/payments/search?external_reference=order_{order_id}&sort=date_created&criteria=desc&limit=5", mp_token)
+                            if st_s == 200:
+                                for p in (sres.get('results') or []):
+                                    if is_valid_order_mp_payment(conn, order, p, p.get('id')):
+                                        mp_found_valid = True
+                                        mp_found_id = str(p.get('id') or '')
+                                        mp_found_amt = float(p.get('transaction_amount') or 0)
+                                        break
+                    except Exception:
+                        mp_checked = False
+
+                if target_st == 'pending' and mp_checked and mp_found_valid:
+                    self.send_json(409, {
+                        'error': f"Mercado Pago SÍ confirma un pago APROBADO por $ {mp_found_amt:,.2f} (ID {mp_found_id}). No se puede revertir a Pendiente mientras el cobro siga aprobado en tu cuenta de Mercado Pago.",
+                        'mp_verified': True,
+                        'mp_payment_id': mp_found_id,
+                        'paid_amount': mp_found_amt
+                    })
+                    return
+                if target_st == 'paid' and mp_checked and not mp_found_valid and not force_manual:
+                    self.send_json(409, {
+                        'error': f"Mercado Pago NO registra un pago aprobado por el monto exacto ($ {float(order['total'] or 0):,.2f}) para este pedido.",
+                        'mp_verified': False,
+                        'can_force': True
+                    })
+                    return
+
+                if target_st == 'paid':
+                    tl_new = append_timeline_event(
+                        order['timeline_json'], 'paid', 'Pago confirmado',
+                        f"Verificado en Mercado Pago (ID {mp_found_id})" if mp_found_valid else 'Aprobado manualmente por el titular'
+                    )
+                    conn.execute(
+                        "UPDATE orders SET payment_status = 'paid', mp_payment_id = COALESCE(NULLIF(?, ''), mp_payment_id), timeline_json = ? WHERE id = ? AND user_id = ?",
+                        (mp_found_id, tl_new, order_id, user['id'])
+                    )
+                else:
+                    tl_new = append_timeline_event(
+                        order['timeline_json'], 'payment_reverted', 'Pago revertido a Pendiente',
+                        'Comprobado sin pago aprobado en Mercado Pago' if mp_checked else 'Revertido manualmente por el titular'
+                    )
+                    conn.execute(
+                        "UPDATE orders SET payment_status = 'pending', mp_payment_id = '', timeline_json = ? WHERE id = ? AND user_id = ?",
+                        (tl_new, order_id, user['id'])
+                    )
+                conn.commit()
+                updated = conn.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
+                if updated:
+                    notify_order_realtime(updated['tracking_code'])
+                    if target_st == 'paid':
+                        send_web_push_async(tracking_code=updated['tracking_code'], title='✅ ¡Pago confirmado!', body=f"Tu pedido {updated['folio_number']} pasó a preparación prioritaria.", url=f"/seguimiento.html?code={updated['tracking_code']}", tag=f"vf-{updated['tracking_code']}")
+                self.send_json(200, {'ok': True, 'mp_checked': mp_checked, 'mp_verified': mp_found_valid, 'order': slim_order_for_client(dict(updated), conn)})
+            finally:
+                conn.close()
+            return
+
         # Liberación manual bajo demanda de pedidos impagos vencidos
         if path == '/api/orders/release-unpaid':
             conn = get_db()
