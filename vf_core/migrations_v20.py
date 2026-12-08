@@ -192,6 +192,21 @@ V20_TABLES_SQL = [
         versions_json TEXT DEFAULT '[]',
         updated_at TEXT NOT NULL
     )""",
+    """CREATE TABLE IF NOT EXISTS cash_shifts (
+        id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL,
+        status TEXT DEFAULT 'open',
+        opening_cash REAL DEFAULT 0,
+        closing_cash REAL DEFAULT 0,
+        sales_cash REAL DEFAULT 0,
+        sales_transfer REAL DEFAULT 0,
+        sales_mp REAL DEFAULT 0,
+        sales_ml REAL DEFAULT 0,
+        expenses_total REAL DEFAULT 0,
+        notes TEXT DEFAULT '',
+        opened_at TEXT NOT NULL,
+        closed_at TEXT DEFAULT ''
+    )""",
 ]
 
 V20_ALTERS_SQL = [

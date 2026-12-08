@@ -4,6 +4,7 @@ Cambiar de plantilla, editar bloques, guardar borradores o restaurar versiones
 JAMÁS altera productos, precios, stock, pedidos, pagos ni envíos.
 """
 import json
+import secrets
 from datetime import datetime, timezone
 
 
@@ -135,7 +136,7 @@ def save_builder_draft(conn, user_id: int, template_id: str, blocks: list, publi
     published_obj = cfg_obj if publish else (cur['published'] or {})
     versions = list(cur['versions'] or [])
     if publish:
-        versions.insert(0, {'version_id': 'v_' + now_iso.replace(':', '').replace('-', '')[:15], 'template_id': tpl['id'], 'published_at': now_iso, 'config': cfg_obj})
+        versions.insert(0, {'version_id': 'v_' + secrets.token_hex(5), 'template_id': tpl['id'], 'published_at': now_iso, 'config': cfg_obj})
         versions = versions[:10]
     conn.execute(
         '''INSERT INTO store_builder_configs (user_id, template_id, draft_json, published_json, versions_json, updated_at)

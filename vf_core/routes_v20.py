@@ -23,6 +23,7 @@ from vf_integrations.arca import (
 )
 from vf_integrations.mercadolibre import (
     build_ml_oauth_url,
+    exchange_ml_oauth_code,
     ml_api_request,
     import_ml_order_idempotent,
 )
@@ -242,6 +243,75 @@ def handle_v20_get(handler, path: str, parsed, ctx: dict) -> bool:
                 return True
             cfg = get_or_init_builder_config(conn, user['id'])
             handler.send_json(200, {'templates': STORE_TEMPLATES, 'builder': cfg})
+        finally:
+            conn.close()
+        return True
+
+    if path == '/api/v20/ml/oauth-callback':
+        from urllib.parse import parse_qs
+        q = parse_qs(parsed.query)
+        code = (q.get('code') or [''])[0].strip()
+        state_val = (q.get('state') or [''])[0].strip()
+        if not code or not state_val.startswith('u_'):
+            handler.send_json(400, {'error': 'Parámetros OAuth de Mercado Libre inválidos.'})
+            return True
+        try:
+            uid = int(state_val[2:])
+        except Exception:
+            handler.send_json(400, {'error': 'Estado OAuth inválido.'})
+            return True
+        conn = get_db()
+        try:
+            cfg = ctx['load_config'](conn)
+            ml_cid = (cfg.get('ML_CLIENT_ID') or '').strip()
+            ml_csec = (cfg.get('ML_CLIENT_SECRET') or '').strip()
+            if not (ml_cid and ml_csec):
+                handler.send_json(400, {'error': 'ML_CLIENT_ID / ML_CLIENT_SECRET no configurados en el servidor.'})
+                return True
+            base_url = handler.get_base_url(conn)
+            tok_data = exchange_ml_oauth_code(ml_cid, ml_csec, code, f"{base_url}/api/v20/ml/oauth-callback")
+            acc_tok = str(tok_data.get('access_token') or '').strip()
+            ref_tok = str(tok_data.get('refresh_token') or '').strip()
+            ml_uid = str(tok_data.get('user_id') or '').strip()
+            if not acc_tok:
+                handler.send_json(400, {'error': 'Mercado Libre no devolvió access_token válido.'})
+                return True
+            nickname = ''
+            try:
+                _, me = ml_api_request('GET', '/users/me', access_token=acc_tok)
+                nickname = str(me.get('nickname') or '')[:80]
+            except Exception:
+                pass
+            now_iso = utc_now().isoformat()
+            conn.execute(
+                '''INSERT INTO ml_accounts (id, user_id, ml_user_id, nickname, site_id, access_token_enc, refresh_token_enc, status, last_sync_at, last_error, updated_at)
+                   VALUES (?, ?, ?, ?, 'MLA', ?, ?, 'connected', ?, '', ?)
+                   ON CONFLICT(user_id, site_id) DO UPDATE SET ml_user_id = excluded.ml_user_id, nickname = excluded.nickname,
+                   access_token_enc = excluded.access_token_enc, refresh_token_enc = excluded.refresh_token_enc,
+                   status = 'connected', last_sync_at = excluded.last_sync_at, last_error = '', updated_at = excluded.updated_at''',
+                ('mla_' + secrets.token_hex(6), uid, ml_uid, nickname, ctx['encrypt_secret'](acc_tok, conn), ctx['encrypt_secret'](ref_tok, conn), now_iso, now_iso)
+            )
+            log_integration_event(conn, uid, 'mercadolibre', 'info', 'oauth_connected', f"Cuenta ML vinculada por OAuth: {nickname or ml_uid}")
+            conn.commit()
+            handler.send_response(302)
+            handler.send_security_headers()
+            handler.send_header('Location', '/?tab=integrations&ml=connected')
+            handler.end_headers()
+        except Exception as e:
+            handler.send_json(502, {'error': f"Error vinculando Mercado Libre: {e}"})
+        finally:
+            conn.close()
+        return True
+
+    if path == '/api/v20/cash-shifts':
+        conn = get_db()
+        try:
+            user, _ = handler.require_active_user(conn, owner_only=True)
+            if not user:
+                return True
+            rows = [dict(r) for r in conn.execute('SELECT * FROM cash_shifts WHERE user_id = ? ORDER BY opened_at DESC LIMIT 30', (user['id'],)).fetchall()]
+            open_shift = next((r for r in rows if r['status'] == 'open'), None)
+            handler.send_json(200, {'open_shift': open_shift, 'shifts': rows})
         finally:
             conn.close()
         return True
@@ -639,6 +709,71 @@ def handle_v20_post(handler, path: str, body: dict, ip: str, ctx: dict) -> bool:
                 return True
             ans = answer_assistant_query(conn, user['id'], q)
             handler.send_json(200, ans)
+        finally:
+            conn.close()
+        return True
+
+    if path == '/api/v20/cash-shifts/open':
+        conn = get_db()
+        try:
+            user, _ = handler.require_active_user(conn, owner_only=True)
+            if not user:
+                return True
+            existing = conn.execute("SELECT id FROM cash_shifts WHERE user_id = ? AND status = 'open'", (user['id'],)).fetchone()
+            if existing:
+                handler.send_json(400, {'error': 'Ya tenés un turno de caja abierto. Cerralo antes de abrir uno nuevo.'})
+                return True
+            opening_cash = max(0.0, round(float(body.get('opening_cash') or 0), 2))
+            notes = str(body.get('notes') or '').strip()[:240]
+            sid = 'csh_' + secrets.token_hex(6)
+            now_iso = utc_now().isoformat()
+            conn.execute(
+                "INSERT INTO cash_shifts (id, user_id, status, opening_cash, notes, opened_at) VALUES (?, ?, 'open', ?, ?, ?)",
+                (sid, user['id'], opening_cash, notes, now_iso)
+            )
+            record_audit_log(conn, user['id'], user['email'], 'owner', 'cash_shift_open', 'cash_shift', sid, {'opening_cash': opening_cash}, ip)
+            conn.commit()
+            row = conn.execute('SELECT * FROM cash_shifts WHERE id = ?', (sid,)).fetchone()
+            handler.send_json(201, {'shift': dict(row)})
+        finally:
+            conn.close()
+        return True
+
+    if path == '/api/v20/cash-shifts/close':
+        conn = get_db()
+        try:
+            user, _ = handler.require_active_user(conn, owner_only=True)
+            if not user:
+                return True
+            sh = conn.execute("SELECT * FROM cash_shifts WHERE user_id = ? AND status = 'open' ORDER BY opened_at DESC LIMIT 1", (user['id'],)).fetchone()
+            if not sh:
+                handler.send_json(400, {'error': 'No hay ningún turno de caja abierto.'})
+                return True
+            closing_cash = max(0.0, round(float(body.get('closing_cash') or 0), 2))
+            notes = str(body.get('notes') or sh['notes'] or '').strip()[:240]
+            opened_at = sh['opened_at']
+            ords = conn.execute(
+                "SELECT total, payment_method, external_channel FROM orders WHERE user_id = ? AND payment_status = 'paid' AND dispatch_status != 'cancelled' AND created_at >= ?",
+                (user['id'], opened_at)
+            ).fetchall()
+            s_cash = round(sum(float(o['total'] or 0) for o in ords if o['payment_method'] == 'cash'), 2)
+            s_tr = round(sum(float(o['total'] or 0) for o in ords if o['payment_method'] == 'transfer'), 2)
+            s_ml = round(sum(float(o['total'] or 0) for o in ords if (o['external_channel'] or '') == 'mercadolibre'), 2)
+            s_mp = round(sum(float(o['total'] or 0) for o in ords if o['payment_method'] in ('mercadopago', 'external_link', '') and (o['external_channel'] or '') != 'mercadolibre'), 2)
+            exps = conn.execute('SELECT SUM(amount) AS tot FROM expenses WHERE user_id = ? AND created_at >= ?', (user['id'], opened_at)).fetchone()
+            exp_tot = round(float((exps['tot'] if exps else 0) or 0), 2)
+            now_iso = utc_now().isoformat()
+            conn.execute(
+                '''UPDATE cash_shifts
+                   SET status = 'closed', closing_cash = ?, sales_cash = ?, sales_transfer = ?, sales_mp = ?, sales_ml = ?,
+                       expenses_total = ?, notes = ?, closed_at = ?
+                   WHERE id = ? AND user_id = ?''',
+                (closing_cash, s_cash, s_tr, s_mp, s_ml, exp_tot, notes, now_iso, sh['id'], user['id'])
+            )
+            record_audit_log(conn, user['id'], user['email'], 'owner', 'cash_shift_close', 'cash_shift', sh['id'], {'closing_cash': closing_cash, 'sales_cash': s_cash, 'sales_mp': s_mp}, ip)
+            conn.commit()
+            updated = conn.execute('SELECT * FROM cash_shifts WHERE id = ?', (sh['id'],)).fetchone()
+            handler.send_json(200, {'ok': True, 'shift': dict(updated)})
         finally:
             conn.close()
         return True

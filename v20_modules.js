@@ -1,7 +1,9 @@
-/* VentaFlow POS v20 — Modular Ecosystem UI
+/* VentaFlow POS v20.1 — Modular Ecosystem UI
  * - Centro de Integraciones (MP, Correo Argentino, ARCA WSAA/WSFEv1, Mercado Libre)
- * - VentaFlow Intelligence + Asistente Inteligente + Abastecimiento (Proveedores & OC)
- * - Constructor Visual de Tiendas (5 Plantillas por rubro, bloques, borradores y versiones)
+ * - Botón Facturar ARCA directo en pedidos
+ * - VentaFlow Intelligence + Asistente Inteligente + Proveedores + OC 1-clic
+ * - Control de Caja por Turnos (Apertura / Cierre)
+ * - Constructor Visual de Tiendas (Plantillas, Bloques reordenables, Countdown, Banner, Live Preview)
  */
 
 // ================= CENTRO DE INTEGRACIONES (ARCA + ML + MP + CORREO) =================
@@ -110,7 +112,7 @@ async function saveV20ArcaConfig(e) {
       cert_pem: document.getElementById('arca-cert-pem')?.value || '',
       key_pem: document.getElementById('arca-key-pem')?.value || '',
     };
-    const res = await api('/api/v20/arca/config', { method: 'POST', body: JSON.stringify(payload) });
+    await api('/api/v20/arca/config', { method: 'POST', body: JSON.stringify(payload) });
     if (document.getElementById('arca-cert-pem')) document.getElementById('arca-cert-pem').value = '';
     if (document.getElementById('arca-key-pem')) document.getElementById('arca-key-pem').value = '';
     showToast('✅ Configuración ARCA cifrada con AES-256-GCM y guardada. Ahora tocá Probar WSAA.');
@@ -119,6 +121,25 @@ async function saveV20ArcaConfig(e) {
     showToast(err.message || 'Error guardando ARCA', 'error');
   }
 }
+
+window._v20IssueArca = async function (orderId) {
+  if (!orderId) return;
+  try {
+    showToast('🧾 Conectando con ARCA (WSAA + WSFEv1)...');
+    const res = await api('/api/v20/arca/issue', {
+      method: 'POST',
+      body: JSON.stringify({ order_id: orderId })
+    });
+    const inv = res.invoice || {};
+    const idx = (state.orders || []).findIndex(o => o.id === orderId);
+    if (idx >= 0 && inv.id) state.orders[idx].fiscal_invoice_id = inv.id;
+    renderDispatchesList();
+    loadV20ArcaInvoices();
+    showToast(res.duplicate ? `📄 Comprobante ya emitido: CAE ${inv.cae || ''}` : `✅ Factura ARCA autorizada · CAE ${inv.cae || ''}`);
+  } catch (err) {
+    showToast(err.message || 'No se pudo emitir el comprobante ARCA', 'error');
+  }
+};
 
 async function loadV20ArcaInvoices() {
   const box = document.getElementById('v20-arca-invoices-list');
@@ -178,6 +199,8 @@ async function saveV20MlSafetyStock() {
 }
 
 // ================= VENTAFLOW INTELLIGENCE + ABASTECIMIENTO =================
+let _v20LastIntelReport = null;
+
 async function renderV20IntelligenceTab() {
   const recBox = document.getElementById('v20-intel-recs');
   const sumBox = document.getElementById('v20-intel-summary');
@@ -185,6 +208,7 @@ async function renderV20IntelligenceTab() {
   recBox.innerHTML = '<p class="text-center py-5 text-slate-400 font-bold">Analizando ventas, rotación, márgenes y stock real...</p>';
   try {
     const rep = await api('/api/v20/intelligence/report');
+    _v20LastIntelReport = rep;
     const sm = rep.summary || {};
     if (sumBox) {
       sumBox.innerHTML = `
@@ -194,6 +218,9 @@ async function renderV20IntelligenceTab() {
         <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200"><span class="text-[9px] font-black uppercase text-sky-700 block">Margen &lt; 20%</span><span class="text-base font-black text-sky-900">${Number(sm.low_margin_count || 0)}</span></div>
       `;
     }
+    const autoPoBtn = document.getElementById('btn-v20-auto-po');
+    if (autoPoBtn) autoPoBtn.classList.toggle('hidden', !(rep.replenishment_alerts && rep.replenishment_alerts.length));
+
     const recs = rep.recommendations || [];
     recBox.innerHTML = recs.length
       ? recs.map(r => `
@@ -213,6 +240,26 @@ async function renderV20IntelligenceTab() {
     loadV20SuppliersAndPOs();
   } catch (err) {
     recBox.innerHTML = `<div class="p-4 rounded-2xl bg-rose-50 text-rose-700 font-bold">${esc(err.message || 'Error cargando diagnóstico')}</div>`;
+  }
+}
+
+async function createSuggestedPurchaseOrderFromIntel() {
+  const alerts = _v20LastIntelReport?.replenishment_alerts || [];
+  if (!alerts.length) return showToast('No hay faltantes detectados en este momento');
+  const items = alerts.slice(0, 20).map(a => ({
+    product_id: a.product_id,
+    qty: Math.max(1, Number(a.suggested_qty || 1)),
+    unit_cost: a.suggested_qty > 0 ? Math.round((Number(a.estimated_cost || 0) / a.suggested_qty) * 100) / 100 : 0
+  }));
+  try {
+    await api('/api/v20/purchase-orders', {
+      method: 'POST',
+      body: JSON.stringify({ supplier_name: 'Reposición Sugerida Intelligence', items, notes: 'Generada automáticamente desde alertas 30d' })
+    });
+    showToast(`📦 Orden de compra sugerida creada (${items.length} productos) ✅`);
+    loadV20SuppliersAndPOs();
+  } catch (err) {
+    showToast(err.message || 'No se pudo generar la orden de compra', 'error');
   }
 }
 
@@ -299,13 +346,68 @@ async function receiveV20PurchaseOrder(id) {
   }
 }
 
-// ================= CONSTRUCTOR VISUAL DE TIENDAS (PLANTILLAS + BLOQUES + VERSIONES) =================
+// ================= CONTROL DE CAJA / TURNOS (v20.1) =================
+window._v20LoadCashShifts = async function () {
+  const box = document.getElementById('v20-cash-shift-body');
+  if (!box) return;
+  try {
+    const data = await api('/api/v20/cash-shifts');
+    const openSh = data.open_shift;
+    const list = data.shifts || [];
+    if (openSh) {
+      box.innerHTML = `
+        <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2">
+          <div class="flex items-center justify-between text-xs font-black text-emerald-900">
+            <span>🟢 Turno de Caja Abierto</span>
+            <span>Fondo inicial: ${esc(formatCurrency(openSh.opening_cash))}</span>
+          </div>
+          <div class="flex gap-2">
+            <input id="v20-cash-close-amt" type="number" min="0" step="100" placeholder="Efectivo contado al cierre ($)" class="flex-1 px-3 py-2 rounded-xl border border-emerald-300 bg-white font-black text-xs">
+            <button type="button" onclick="closeV20CashShift()" class="px-4 py-2 rounded-xl bg-slate-900 text-white font-black text-xs shrink-0">🔒 Cerrar Turno</button>
+          </div>
+        </div>`;
+    } else {
+      const last = list[0];
+      box.innerHTML = `
+        <div class="flex flex-wrap gap-2 items-center">
+          <input id="v20-cash-open-amt" type="number" min="0" step="100" placeholder="Fondo inicial en caja ($)" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 font-black text-xs">
+          <button type="button" onclick="openV20CashShift()" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-black text-xs shrink-0">🟢 Abrir Turno de Caja</button>
+        </div>
+        ${last ? `<div class="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[10px] text-slate-600">Último cierre: Efectivo <b>${esc(formatCurrency(last.sales_cash))}</b> · Transf. <b>${esc(formatCurrency(last.sales_transfer))}</b> · MP <b>${esc(formatCurrency(last.sales_mp))}</b> · ML <b>${esc(formatCurrency(last.sales_ml))}</b></div>` : ''}`;
+    }
+  } catch {}
+};
+
+async function openV20CashShift() {
+  const opening_cash = Number(document.getElementById('v20-cash-open-amt')?.value || 0);
+  try {
+    await api('/api/v20/cash-shifts/open', { method: 'POST', body: JSON.stringify({ opening_cash }) });
+    showToast('🟢 Turno de caja abierto');
+    window._v20LoadCashShifts();
+  } catch (err) {
+    showToast(err.message || 'No se pudo abrir caja', 'error');
+  }
+}
+
+async function closeV20CashShift() {
+  const closing_cash = Number(document.getElementById('v20-cash-close-amt')?.value || 0);
+  try {
+    const res = await api('/api/v20/cash-shifts/close', { method: 'POST', body: JSON.stringify({ closing_cash }) });
+    const sh = res.shift || {};
+    showToast(`🔒 Turno cerrado · MP ${formatCurrency(sh.sales_mp)} · Efectivo ${formatCurrency(sh.sales_cash)}`);
+    window._v20LoadCashShifts();
+  } catch (err) {
+    showToast(err.message || 'No se pudo cerrar caja', 'error');
+  }
+}
+
+// ================= CONSTRUCTOR VISUAL DE TIENDAS (PLANTILLAS + BLOQUES + PREVIEW + VERSIONES) =================
 let _v20BuilderTemplates = [];
 let _v20BuilderDraft = null;
+let _v20PreviewMode = 'desktop';
 
 async function renderV20StoreBuilder() {
   const tplBox = document.getElementById('v20-builder-templates');
-  const blkBox = document.getElementById('v20-builder-blocks');
   const verBox = document.getElementById('v20-builder-versions');
   if (!tplBox) return;
   try {
@@ -313,18 +415,7 @@ async function renderV20StoreBuilder() {
     _v20BuilderTemplates = data.templates || [];
     const b = data.builder || {};
     _v20BuilderDraft = b.draft || { template_id: 'belleza_pro', blocks: (_v20BuilderTemplates[0]?.default_blocks || []) };
-
-    tplBox.innerHTML = _v20BuilderTemplates.map(t => {
-      const active = _v20BuilderDraft.template_id === t.id;
-      return `
-        <button type="button" onclick="selectV20BuilderTemplate('${esc(t.id)}')" class="p-3 rounded-2xl border-2 text-left transition-all ${active ? 'border-purple-600 ring-2 ring-purple-200 bg-purple-50/50' : 'border-slate-200 bg-white hover:border-purple-300'}">
-          <div class="h-10 rounded-xl mb-2" style="background:${t.hero_bg}"></div>
-          <div class="font-black text-xs text-slate-900 leading-tight">${esc(t.name)}</div>
-          <div class="text-[10px] text-slate-500 mt-0.5">${esc(t.industry)}</div>
-        </button>`;
-    }).join('');
-
-    renderV20BuilderBlocksEditor();
+    renderV20StoreBuilderBlocksOnly();
 
     if (verBox) {
       const vers = b.versions || [];
@@ -346,6 +437,59 @@ function selectV20BuilderTemplate(tplId) {
   renderV20StoreBuilderBlocksOnly();
 }
 
+function moveV20BuilderBlock(idx, dir) {
+  if (!_v20BuilderDraft || !Array.isArray(_v20BuilderDraft.blocks)) return;
+  const target = idx + dir;
+  if (target < 0 || target >= _v20BuilderDraft.blocks.length) return;
+  const arr = _v20BuilderDraft.blocks;
+  [arr[idx], arr[target]] = [arr[target], arr[idx]];
+  renderV20BuilderBlocksEditor();
+  renderV20BuilderPreview();
+}
+
+function addV20BuilderBlock(type) {
+  if (!_v20BuilderDraft) return;
+  if (!Array.isArray(_v20BuilderDraft.blocks)) _v20BuilderDraft.blocks = [];
+  if (type === 'countdown') {
+    _v20BuilderDraft.blocks.push({ id: 'blk_cd_' + Date.now(), type: 'countdown', enabled: true, title: '⚡ OFERTA RELÁMPAGO 24HS', minutes: 180 });
+  } else if (type === 'banner') {
+    _v20BuilderDraft.blocks.push({ id: 'blk_ban_' + Date.now(), type: 'banner', enabled: true, title: '🎁 Envío Gratis superando el mínimo', subtitle: 'Aprovechá hoy con todas las tarjetas' });
+  }
+  renderV20BuilderBlocksEditor();
+  renderV20BuilderPreview();
+}
+
+function setV20PreviewMode(mode) {
+  _v20PreviewMode = mode === 'mobile' ? 'mobile' : 'desktop';
+  renderV20BuilderPreview();
+}
+
+function renderV20BuilderPreview() {
+  const pv = document.getElementById('v20-builder-preview');
+  if (!pv || !_v20BuilderDraft) return;
+  const tpl = _v20BuilderTemplates.find(t => t.id === _v20BuilderDraft.template_id) || _v20BuilderTemplates[0] || {};
+  const blocks = (_v20BuilderDraft.blocks || []).filter(b => b.enabled !== false);
+  const widthCls = _v20PreviewMode === 'mobile' ? 'max-w-[300px] mx-auto' : 'w-full';
+  pv.innerHTML = `
+    <div class="${widthCls} rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white transition-all">
+      ${blocks.map(b => {
+        if (b.type === 'marquee') {
+          return `<div class="bg-slate-900 text-white text-[9px] font-black tracking-wider px-3 py-1.5 text-center truncate">${esc(b.text || '')}</div>`;
+        }
+        if (b.type === 'hero') {
+          return `<div class="p-4 text-white text-center space-y-1" style="background:${tpl.hero_bg || '#6D28D9'}"><div class="text-[9px] font-bold uppercase opacity-80">${esc(b.badge || 'TIENDA')}</div><div class="font-black text-sm leading-tight">${esc(b.title || '')}</div><div class="text-[10px] opacity-90">${esc(b.subtitle || '')}</div></div>`;
+        }
+        if (b.type === 'countdown') {
+          return `<div class="bg-rose-600 text-white px-3 py-1.5 text-center text-[10px] font-black">⏱️ ${esc(b.title || 'OFERTA')} · ${Number(b.minutes || 60)} min</div>`;
+        }
+        if (b.type === 'banner') {
+          return `<div class="bg-amber-50 border-y border-amber-200 px-3 py-2 text-center"><div class="font-black text-[11px] text-amber-950">${esc(b.title || '')}</div><div class="text-[9px] text-amber-800">${esc(b.subtitle || '')}</div></div>`;
+        }
+        return `<div class="bg-slate-50 px-3 py-1.5 text-center text-[9px] font-bold text-slate-600">💳 Pago MP · 🚚 Correo Oficial · 💬 Chat Vivo</div>`;
+      }).join('')}
+    </div>`;
+}
+
 function renderV20StoreBuilderBlocksOnly() {
   const tplBox = document.getElementById('v20-builder-templates');
   if (tplBox) {
@@ -360,6 +504,7 @@ function renderV20StoreBuilderBlocksOnly() {
     }).join('');
   }
   renderV20BuilderBlocksEditor();
+  renderV20BuilderPreview();
 }
 
 function renderV20BuilderBlocksEditor() {
@@ -367,26 +512,20 @@ function renderV20BuilderBlocksEditor() {
   if (!blkBox || !_v20BuilderDraft) return;
   const blocks = _v20BuilderDraft.blocks || [];
   blkBox.innerHTML = blocks.map((blk, idx) => {
+    const moveBtns = `<div class="flex items-center gap-1"><button type="button" onclick="moveV20BuilderBlock(${idx},-1)" class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px]">⬆️</button><button type="button" onclick="moveV20BuilderBlock(${idx},1)" class="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-[10px]">⬇️</button><input type="checkbox" ${blk.enabled !== false ? 'checked' : ''} onchange="_v20BuilderDraft.blocks[${idx}].enabled=this.checked; renderV20BuilderPreview();"></div>`;
     if (blk.type === 'marquee') {
-      return `
-        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-          <div class="flex items-center justify-between"><b class="text-[11px]">✨ Cinta de Texto Animado</b><input type="checkbox" ${blk.enabled !== false ? 'checked' : ''} onchange="_v20BuilderDraft.blocks[${idx}].enabled=this.checked"></div>
-          <input type="text" value="${esc(blk.text || '')}" oninput="_v20BuilderDraft.blocks[${idx}].text=this.value" class="w-full p-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold">
-        </div>`;
+      return `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5"><div class="flex items-center justify-between"><b class="text-[11px]">✨ Cinta de Texto Animado</b>${moveBtns}</div><input type="text" value="${esc(blk.text || '')}" oninput="_v20BuilderDraft.blocks[${idx}].text=this.value; renderV20BuilderPreview();" class="w-full p-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold"></div>`;
     }
     if (blk.type === 'hero') {
-      return `
-        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-          <div class="flex items-center justify-between"><b class="text-[11px]">🎨 Portada Principal (Hero)</b><input type="checkbox" ${blk.enabled !== false ? 'checked' : ''} onchange="_v20BuilderDraft.blocks[${idx}].enabled=this.checked"></div>
-          <input type="text" placeholder="Título principal" value="${esc(blk.title || '')}" oninput="_v20BuilderDraft.blocks[${idx}].title=this.value" class="w-full p-2 rounded-lg border border-slate-200 bg-white text-xs font-bold">
-          <input type="text" placeholder="Subtítulo" value="${esc(blk.subtitle || '')}" oninput="_v20BuilderDraft.blocks[${idx}].subtitle=this.value" class="w-full p-2 rounded-lg border border-slate-200 bg-white text-xs">
-        </div>`;
+      return `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5"><div class="flex items-center justify-between"><b class="text-[11px]">🎨 Portada Principal (Hero)</b>${moveBtns}</div><input type="text" placeholder="Título principal" value="${esc(blk.title || '')}" oninput="_v20BuilderDraft.blocks[${idx}].title=this.value; renderV20BuilderPreview();" class="w-full p-2 rounded-lg border border-slate-200 bg-white text-xs font-bold"><input type="text" placeholder="Subtítulo" value="${esc(blk.subtitle || '')}" oninput="_v20BuilderDraft.blocks[${idx}].subtitle=this.value; renderV20BuilderPreview();" class="w-full p-2 rounded-lg border border-slate-200 bg-white text-xs"></div>`;
     }
-    return `
-      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
-        <b class="text-[11px]">🛡️ Barra de Confianza (MP · Correo · Chat · Empaque)</b>
-        <input type="checkbox" ${blk.enabled !== false ? 'checked' : ''} onchange="_v20BuilderDraft.blocks[${idx}].enabled=this.checked">
-      </div>`;
+    if (blk.type === 'countdown') {
+      return `<div class="p-3 rounded-xl bg-rose-50/70 border border-rose-200 space-y-1.5"><div class="flex items-center justify-between"><b class="text-[11px]">⏱️ Temporizador de Oferta</b>${moveBtns}</div><div class="grid grid-cols-3 gap-1.5"><input type="text" value="${esc(blk.title || '')}" oninput="_v20BuilderDraft.blocks[${idx}].title=this.value; renderV20BuilderPreview();" class="col-span-2 p-2 rounded-lg border border-rose-200 bg-white text-xs font-bold"><input type="number" min="5" value="${Number(blk.minutes || 180)}" oninput="_v20BuilderDraft.blocks[${idx}].minutes=Number(this.value||60); renderV20BuilderPreview();" class="p-2 rounded-lg border border-rose-200 bg-white text-xs font-black text-center"></div></div>`;
+    }
+    if (blk.type === 'banner') {
+      return `<div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1.5"><div class="flex items-center justify-between"><b class="text-[11px]">📢 Banner Promocional</b>${moveBtns}</div><input type="text" value="${esc(blk.title || '')}" oninput="_v20BuilderDraft.blocks[${idx}].title=this.value; renderV20BuilderPreview();" class="w-full p-2 rounded-lg border border-amber-200 bg-white text-xs font-bold"><input type="text" value="${esc(blk.subtitle || '')}" oninput="_v20BuilderDraft.blocks[${idx}].subtitle=this.value; renderV20BuilderPreview();" class="w-full p-2 rounded-lg border border-amber-200 bg-white text-xs"></div>`;
+    }
+    return `<div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between"><b class="text-[11px]">🛡️ Barra de Confianza (MP · Correo · Chat · Empaque)</b>${moveBtns}</div>`;
   }).join('');
 }
 
@@ -425,6 +564,7 @@ window.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-v20-builder-draft')?.addEventListener('click', () => saveV20StoreBuilder(false));
   document.getElementById('btn-v20-builder-publish')?.addEventListener('click', () => saveV20StoreBuilder(true));
   document.getElementById('btn-v20-refresh-intel')?.addEventListener('click', () => renderV20IntelligenceTab());
+  document.getElementById('btn-v20-auto-po')?.addEventListener('click', createSuggestedPurchaseOrderFromIntel);
   document.getElementById('v20-assistant-form')?.addEventListener('submit', askV20Assistant);
   document.getElementById('v20-supplier-form')?.addEventListener('submit', createV20Supplier);
 });

@@ -2929,6 +2929,8 @@ def slim_order_for_client(o_dict: dict, conn=None) -> dict:
         vtag = hashlib.sha1(tp.encode('ascii', errors='ignore')).hexdigest()[:10]
         sig = sign_order_proof_sig(oid, uid, conn)
         out['transfer_proof_url'] = f"/api/media/order-proof/{oid}?sig={sig}&v={vtag}"
+    out['has_correo_label_pdf'] = bool((out.get('correo_label_pdf_b64') or '').strip())
+    out.pop('correo_label_pdf_b64', None)
     out['dispatch_gate'] = compute_dispatch_gate(out)
     return out
 
@@ -3824,6 +3826,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'pack_checked_count': int(order['pack_checked_count'] or 0) if 'pack_checked_count' in order.keys() else 0,
                         'pack_total_count': int(order['pack_total_count'] or 0) if 'pack_total_count' in order.keys() else 0,
                         'branch_arrived_at': (order['branch_arrived_at'] or '') if 'branch_arrived_at' in order.keys() else '',
+                        'fiscal_invoice': (
+                            dict(conn.execute('SELECT id, cbte_tipo, pto_vta, cbte_nro, cae, cae_vto, qr_url, status FROM fiscal_invoices WHERE id = ?', (order['fiscal_invoice_id'],)).fetchone() or {})
+                            if ('fiscal_invoice_id' in order.keys() and order['fiscal_invoice_id']) else None
+                        ),
                         'requires_phone_last4': len(re.sub(r'\D', '', order['customer_phone'] or '')) >= 4,
                         'timeline': tl,
                         'notes': order['notes'],
@@ -4783,10 +4789,13 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
             conn = get_db()
             try:
+                if not check_db_rate_limit(conn, 'self_reset_pin', f"{ip}:{email}", 6, 300):
+                    self.send_json(429, {'error': 'Demasiados intentos seguidos. Por seguridad, esperá unos minutos.'})
+                    return
                 user = conn.execute('SELECT * FROM users WHERE email = ?', (email,)).fetchone()
                 if not user:
                     SHIELD.record_auth_failure(ip, f"reset:{email}")
-                    self.send_json(404, {'error': 'No encontramos una cuenta con ese correo.'})
+                    self.send_json(401, {'error': 'Correo o PIN Secreto incorrecto.'})
                     return
 
                 verified = False
@@ -4806,10 +4815,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     SHIELD.record_auth_failure(ip, f"reset:{email}")
                     if user['role'] == 'admin' and recovery_pin:
                         self.send_json(403, {'error': 'Por seguridad, el administrador solo puede cambiar su clave desde el panel autenticado o por correo SMTP.'})
-                    elif not user['recovery_pin_hash']:
-                        self.send_json(400, {'error': 'Esta cuenta aún no tenía PIN Secreto configurado.'})
                     else:
-                        self.send_json(401, {'error': 'PIN Secreto de Recuperación incorrecto.'})
+                        self.send_json(401, {'error': 'Correo o PIN Secreto incorrecto.'})
                     return
 
                 SHIELD.clear_auth_failures(ip, f"reset:{email}")
@@ -5093,6 +5100,19 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                                 notify_order_realtime(ord_row['tracking_code'])
                                 send_web_push_async(user_id=owner_id, title='💰 ¡Pago acreditado en Mercado Pago!', body=f"Pedido {ord_row['tracking_code']} abonado automáticamente.", url='/index.html', tag='vf-paid')
                                 send_web_push_async(tracking_code=ord_row['tracking_code'], title='✅ ¡Pago acreditado!', body='Tu pedido pasó automáticamente a la estación de empaquetado en vivo.', url=f"/seguimiento.html?code={ord_row['tracking_code']}", tag=f"vf-{ord_row['tracking_code']}")
+                    elif code == 200 and pdata.get('status') in ('refunded', 'charged_back', 'cancelled'):
+                        ref = str(pdata.get('external_reference') or '')
+                        if ref.startswith('order_'):
+                            oid = ref[6:]
+                            ord_row = conn.execute('SELECT id, tracking_code, folio_number, customer_name, payment_status, timeline_json FROM orders WHERE id = ? AND user_id = ?', (oid, owner_id)).fetchone()
+                            if ord_row and ord_row['payment_status'] == 'paid':
+                                st_label = 'contracargo' if pdata.get('status') == 'charged_back' else 'reembolsado'
+                                new_tl = append_timeline_event(ord_row['timeline_json'], 'refunded', f'⚠️ Pago {st_label} en Mercado Pago — Despacho bloqueado', f"Operación #{payment_id}")
+                                conn.execute("UPDATE orders SET payment_status = 'refunded', timeline_json = ? WHERE id = ?", (new_tl, oid))
+                                record_audit_log(conn, owner_id, '', 'webhook', 'mp_order_refunded', 'order', oid, {'payment_id': str(payment_id), 'status': pdata.get('status')}, ip)
+                                conn.commit()
+                                notify_order_realtime(ord_row['tracking_code'])
+                                send_web_push_async(user_id=owner_id, title=f"🚨 Reembolso / Contracargo MP ({ord_row['folio_number']})", body=f"El pago de {ord_row['customer_name']} fue {st_label}. Despacho bloqueado automáticamente.", url='/index.html', tag=f"vf-refund-{oid}")
             except Exception as e:
                 print("Order MP webhook error:", e)
             finally:
@@ -7685,6 +7705,31 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 user, _ = self.require_active_user(conn, owner_only=True)
                 if not user:
                     return
+                # Re-autenticación obligatoria al modificar datos sensibles de cobro YA configurados (v20.1)
+                ex_prof = conn.execute('SELECT bank_alias, bank_holder, external_pay_link, mp_access_token, mp_webhook_secret FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
+                if ex_prof:
+                    cur_alias = (ex_prof['bank_alias'] or '').strip()
+                    cur_holder = (ex_prof['bank_holder'] or '').strip()
+                    cur_ext = (ex_prof['external_pay_link'] or '').strip()
+                    cur_mp = decrypt_secret(ex_prof['mp_access_token'] or '', conn).strip()
+                    cur_wh = decrypt_secret((ex_prof['mp_webhook_secret'] if 'mp_webhook_secret' in ex_prof.keys() else '') or '', conn).strip()
+                    changing_sensitive = False
+                    if cur_alias and 'bank_alias' in body and str(body['bank_alias'] or '').strip() != cur_alias:
+                        changing_sensitive = True
+                    if cur_holder and 'bank_holder' in body and str(body['bank_holder'] or '').strip() != cur_holder:
+                        changing_sensitive = True
+                    if cur_ext and 'external_pay_link' in body and sanitize_https_url(body['external_pay_link']) != cur_ext:
+                        changing_sensitive = True
+                    if cur_mp and (body.get('clear_mp_token') is True or (str(body.get('mp_access_token') or '').strip() and str(body.get('mp_access_token') or '').strip() != cur_mp)):
+                        changing_sensitive = True
+                    if cur_wh and 'mp_webhook_secret' in body and str(body.get('mp_webhook_secret') or '').strip() != cur_wh:
+                        changing_sensitive = True
+                    if changing_sensitive:
+                        cur_pw = str(body.get('current_password') or '')
+                        if not cur_pw or not verify_password(cur_pw, user['password_hash']):
+                            self.send_json(403, {'error': 'Por seguridad, ingresá tu contraseña actual para modificar tus datos de cobro.', 'requires_password': True})
+                            return
+
                 if 'slug' in body and str(body['slug']).strip():
                     body['slug'] = ensure_unique_slug(conn, str(body['slug']), user['id'])
                 if 'external_pay_link' in body:

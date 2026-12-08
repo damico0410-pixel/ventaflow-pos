@@ -778,6 +778,14 @@
           if (marqBlk && document.getElementById('st-promo-text')) {
             document.getElementById('st-promo-text').innerText = marqBlk.text;
           }
+          const cdBlk = store.builder.blocks.find(b => b.type === 'countdown' && b.enabled !== false);
+          if (cdBlk && document.getElementById('st-promo-text')) {
+            document.getElementById('st-promo-text').innerText = `⏱️ ${cdBlk.title || 'OFERTA RELÁMPAGO'} · ¡Válida por ${Number(cdBlk.minutes || 60)} min!`;
+          }
+          const banBlk = store.builder.blocks.find(b => b.type === 'banner' && b.enabled !== false && b.title);
+          if (banBlk && document.getElementById('st-subtitle')) {
+            document.getElementById('st-subtitle').innerText = banBlk.title;
+          }
         }
 
         const infoParts = [];
