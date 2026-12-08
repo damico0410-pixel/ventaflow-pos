@@ -1276,7 +1276,7 @@
                 <span class="text-[10px] uppercase tracking-widest font-semibold text-slate-400 block truncate">${esc(p.category || 'General')}${p.subcategory ? ' › ' + esc(p.subcategory) : ''}</span>
                 <h3 class="font-bold text-sm sm:text-[15px] text-slate-950 leading-snug line-clamp-2 group-hover:text-violet-700 transition-colors">${esc(p.name)}</h3>
                 ${p.description ? `<p class="text-xs text-slate-500 line-clamp-1">${esc(p.description)}</p>` : ''}
-                ${hasVariants && availVars.length ? `<div class="flex flex-wrap gap-1 pt-1">${availVars.slice(0, 4).map(v => `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">${esc(v.name)}</span>`).join('')}</div>` : ''}
+                ${hasVariants && availVars.length ? `<div class="flex flex-wrap gap-1 pt-1">${availVars.slice(0, 4).map(v => { const sw = guessSwatchColor(v.name); return `<span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">${sw ? `<span class="w-2.5 h-2.5 rounded-full border border-black/15 shrink-0" style="background:${sw}"></span>` : ''}${esc(v.name)}</span>`; }).join('')}</div>` : ''}
               </div>
 
               <div class="space-y-2.5 pt-1">
@@ -1915,6 +1915,33 @@
         return Math.round(baseSubtotal * (pct / 100) * 100) / 100;
       }
       return 0;
+    }
+
+    function guessSwatchColor(name) {
+      const n = String(name || '').toLowerCase();
+      const map = [
+        [/rojo|red|carmes|rubi|cherry|cereza/, '#DC2626'],
+        [/vino|bordo|burgundy|ciruela|plum/, '#881337'],
+        [/fucsia|magenta|berry|frambuesa/, '#DB2777'],
+        [/rosa|pink|blush|petal|pastel/, '#F472B6'],
+        [/coral|salm|peach|durazno/, '#FB7185'],
+        [/nude|beige|arena|sand|natural|caramel|honey|miel/, '#D6A78C'],
+        [/marron|brown|chocolate|cacao|terracota|canela|mocha/, '#78350F'],
+        [/dorado|gold|bronce|bronze|champagne/, '#D97706'],
+        [/naranja|orange|mandarina/, '#EA580C'],
+        [/amarillo|yellow|limon/, '#EAB308'],
+        [/verde|green|oliva|menta|esmeralda/, '#16A34A'],
+        [/celeste|sky|turquesa|aqua/, '#38BDF8'],
+        [/azul|blue|marino|navy/, '#2563EB'],
+        [/lila|lavanda|violeta|purple|morado/, '#9333EA'],
+        [/negro|black|carbon/, '#111827'],
+        [/gris|gray|plata|silver/, '#94A3B8'],
+        [/blanco|white|perla|ivory|marfil/, '#F8FAFC']
+      ];
+      for (const [rx, hex] of map) {
+        if (rx.test(n)) return hex;
+      }
+      return '';
     }
 
     function renderSmartCartUpsell(totals, totalUnits) {

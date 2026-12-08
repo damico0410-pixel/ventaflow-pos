@@ -424,8 +424,43 @@
         </button>
       </div>
 
+      <!-- Tablero Principal Accionable (v18) -->
+      <div id="v18-kpi-strip" class="grid grid-cols-2 sm:grid-cols-4 gap-2 no-print">
+        <button type="button" onclick="switchTab('dispatches')" class="bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-2xl p-2.5 text-left transition-all">
+          <span class="text-[9px] font-black uppercase text-emerald-700 block">🟢 Listos p/ Despachar</span>
+          <span id="kpi-ready-dispatch" class="text-base font-black text-emerald-900">0</span>
+        </button>
+        <button type="button" onclick="switchTab('dispatches')" class="bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-2xl p-2.5 text-left transition-all">
+          <span class="text-[9px] font-black uppercase text-amber-700 block">🔒 Esperando Pago/Envío</span>
+          <span id="kpi-waiting-gate" class="text-base font-black text-amber-900">0</span>
+        </button>
+        <button type="button" onclick="switchTab('dispatches')" class="bg-violet-50 hover:bg-violet-100 border border-violet-200 rounded-2xl p-2.5 text-left transition-all">
+          <span class="text-[9px] font-black uppercase text-violet-700 block">💬 Chats sin Leer</span>
+          <span id="kpi-unread-chats" class="text-base font-black text-violet-900">0</span>
+        </button>
+        <button type="button" id="kpi-today-sales-btn" onclick="switchTab('audit')" class="bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-2xl p-2.5 text-left transition-all">
+          <span class="text-[9px] font-black uppercase text-purple-700 block">💰 Venta Hoy</span>
+          <span id="kpi-today-sales" class="text-base font-black text-purple-900">$ 0</span>
+        </button>
+      </div>
+
+      <!-- Asistente de Bienvenida 5 Pasos (solo tiendas nuevas) -->
+      <div id="v18-onboarding-card" class="hidden bg-white border border-purple-200 rounded-2xl p-3.5 shadow-sm space-y-2 text-xs no-print">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-black text-purple-900 text-[11px]">🚀 Primeros Pasos para Dejar tu Tienda al 100%</span>
+          <button type="button" onclick="dismissV18Onboarding()" class="text-[10px] font-bold text-slate-400 hover:text-slate-700">Ocultar ✕</button>
+        </div>
+        <div id="v18-onboarding-steps" class="grid grid-cols-1 sm:grid-cols-5 gap-1.5 text-[10px]"></div>
+      </div>
+
       <!-- TAB 1: NUEVO PEDIDO / DESPACHO -->
       <div id="tab-sale" class="space-y-3.5">
+
+        <div class="flex justify-end no-print">
+          <button type="button" id="btn-open-live-mode" onclick="openLiveSellModal()" class="px-3.5 py-2 rounded-2xl bg-gradient-to-r from-rose-600 to-fuchsia-600 hover:opacity-95 text-white font-black text-[11px] shadow-md flex items-center gap-1.5 active:scale-95 transition-all">
+            <span>🔴 Modo Venta en Vivo (TikTok / IG Live)</span>
+          </button>
+        </div>
 
         <div class="vf-brand-grad rounded-3xl p-4 text-white shadow-lg shadow-purple-600/25 flex items-center justify-between gap-2">
           <div class="min-w-0">
@@ -2499,6 +2534,42 @@
     </div>
   </div>
 
+  <!-- MODAL: MODO VENTA EN VIVO RÁPIDO (TIKTOK / IG LIVE) (v18) -->
+  <div id="modal-live-sell" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 hidden no-print" style="z-index: 9000;">
+    <div class="bg-white w-full max-w-md rounded-[28px] p-5 shadow-2xl space-y-3 text-xs border border-rose-200 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-rose-100 pb-2.5">
+        <div>
+          <h3 class="font-black text-sm text-rose-700">🔴 Modo Venta en Vivo Rápido</h3>
+          <p class="text-[10px] text-slate-500">Cargá en 5 segundos y mandá el link para que elija sucursal y pague</p>
+        </div>
+        <button type="button" onclick="closeLiveSellModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="space-y-2.5">
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">@Usuario o Nombre *</label>
+            <input id="live-customer-name" type="text" placeholder="Ej: @cami_makeup" class="w-full p-2.5 rounded-xl border border-slate-200 font-bold outline-none focus:border-rose-400">
+          </div>
+          <div>
+            <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">WhatsApp (opcional)</label>
+            <input id="live-customer-phone" type="tel" placeholder="Ej: 1155551234" class="w-full p-2.5 rounded-xl border border-slate-200 font-bold outline-none focus:border-rose-400">
+          </div>
+        </div>
+        <div>
+          <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Buscar y tocar productos para sumar</label>
+          <input id="live-prod-search" type="text" oninput="renderLiveSellProducts()" placeholder="Escribí nombre o código..." class="w-full p-2 rounded-xl border border-slate-200 mb-2 outline-none">
+          <div id="live-prod-list" class="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto"></div>
+        </div>
+        <div id="live-cart-summary" class="p-2.5 rounded-xl bg-rose-50 border border-rose-100 text-[11px] font-bold text-rose-950">
+          Tocá productos arriba para armar el pedido del vivo.
+        </div>
+        <button type="button" onclick="submitLiveSellOrder()" class="w-full py-3 rounded-2xl bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white font-black text-xs shadow-lg active:scale-95 transition-all">
+          ⚡ Crear Pedido Live + Copiar Link de Pago y Sucursal
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: CAMBIOS Y DEVOLUCIONES (RMA) EN 1 CLIC (v18) -->
   <div id="modal-order-rma" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 hidden no-print" style="z-index: 9000;">
     <div class="bg-white w-full max-w-md rounded-[28px] p-5 shadow-2xl space-y-3 text-xs border border-purple-100 max-h-[92vh] overflow-y-auto">
@@ -3558,6 +3629,8 @@
       syncHelpHintsUI();
       updateHeaderLogo();
       updateMPUIStatus();
+      renderV18TopKpis();
+      renderV18Onboarding();
       refreshPublicStoreLinks();
       restoreSaleDraft();
       if (isStaff && (state.activeTab === 'audit' || state.activeTab === 'settings')) {
@@ -5134,6 +5207,7 @@
     }
 
     function renderDispatchesList() {
+      renderV18TopKpis();
       const container = document.getElementById('dispatches-list');
       const q = (document.getElementById('dispatch-search')?.value || '').toLowerCase().trim();
 
@@ -9193,6 +9267,144 @@
         showToast(action === 'exchange' ? '🔄 Cambio registrado y stock actualizado ✅' : '↩️ Devolución registrada y stock reingresado ✅');
       } catch (err) {
         showToast(err.message || 'No se pudo procesar el cambio/devolución', 'error');
+      }
+    }
+
+    // ================= TABLERO KPI + LIVE SELLING + ONBOARDING (v18) =================
+    function renderV18TopKpis() {
+      const orders = Array.isArray(state.orders) ? state.orders : [];
+      const activeUnshipped = orders.filter(o => o.dispatch_status !== 'cancelled' && o.dispatch_status !== 'dispatched' && o.dispatch_status !== 'at_branch' && o.dispatch_status !== 'delivered');
+      const readyCount = activeUnshipped.filter(o => (o.dispatch_gate ? o.dispatch_gate.ready : o.payment_status === 'paid')).length;
+      const waitingCount = Math.max(0, activeUnshipped.length - readyCount);
+      const unreadChats = orders.reduce((s, o) => s + Number(o.unread_chat_count || 0), 0);
+      const todayStr = new Date().toDateString();
+      const todaySales = orders
+        .filter(o => o.dispatch_status !== 'cancelled' && o.created_at && new Date(o.created_at).toDateString() === todayStr)
+        .reduce((s, o) => s + Number(o.total || 0), 0);
+
+      if (document.getElementById('kpi-ready-dispatch')) document.getElementById('kpi-ready-dispatch').innerText = String(readyCount);
+      if (document.getElementById('kpi-waiting-gate')) document.getElementById('kpi-waiting-gate').innerText = String(waitingCount);
+      if (document.getElementById('kpi-unread-chats')) document.getElementById('kpi-unread-chats').innerText = String(unreadChats);
+      if (document.getElementById('kpi-today-sales')) document.getElementById('kpi-today-sales').innerText = formatCurrency(todaySales);
+      const isStaff = currentUser && currentUser.scope === 'staff';
+      document.getElementById('kpi-today-sales-btn')?.classList.toggle('hidden', isStaff);
+    }
+
+    function renderV18Onboarding() {
+      const card = document.getElementById('v18-onboarding-card');
+      const stepsEl = document.getElementById('v18-onboarding-steps');
+      if (!card || !stepsEl) return;
+      if ((currentUser && currentUser.scope === 'staff') || localStorage.getItem('vf_v18_onboard_dismissed') === '1') {
+        card.classList.add('hidden');
+        return;
+      }
+      const p = state.profile || {};
+      const steps = [
+        { ok: Boolean(p.name && p.slug), lbl: '1. Marca y Link', fn: "switchTab('settings')" },
+        { ok: Boolean(p.mp_connected || p.bank_alias), lbl: '2. Cobros MP/Alias', fn: "switchTab('settings')" },
+        { ok: Boolean(p.origin_postal_code || p.auto_correo_shipping), lbl: '3. Envíos Correo', fn: "switchTab('settings')" },
+        { ok: (state.products || []).length > 0, lbl: '4. Primer Producto', fn: "switchTab('catalog')" },
+        { ok: (state.orders || []).length > 0, lbl: '5. Primera Venta', fn: "switchTab('sale')" },
+      ];
+      if (steps.every(s => s.ok)) {
+        card.classList.add('hidden');
+        return;
+      }
+      stepsEl.innerHTML = steps.map(s => `
+        <button type="button" onclick="${s.fn}" class="px-2.5 py-2 rounded-xl border font-bold text-left transition-all ${s.ok ? 'bg-emerald-50 border-emerald-200 text-emerald-800 line-through opacity-75' : 'bg-purple-50 border-purple-200 text-purple-900 hover:bg-purple-100'}">
+          ${s.ok ? '✅' : '⬜'} ${s.lbl}
+        </button>
+      `).join('');
+      card.classList.remove('hidden');
+    }
+
+    function dismissV18Onboarding() {
+      localStorage.setItem('vf_v18_onboard_dismissed', '1');
+      document.getElementById('v18-onboarding-card')?.classList.add('hidden');
+    }
+
+    let _liveCart = [];
+    function openLiveSellModal() {
+      _liveCart = [];
+      document.getElementById('live-customer-name').value = '';
+      document.getElementById('live-customer-phone').value = '';
+      document.getElementById('live-prod-search').value = '';
+      renderLiveSellProducts();
+      renderLiveCartSummary();
+      document.getElementById('modal-live-sell').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeLiveSellModal() {
+      document.getElementById('modal-live-sell').classList.add('hidden');
+    }
+
+    function renderLiveSellProducts() {
+      const q = (document.getElementById('live-prod-search')?.value || '').trim().toLowerCase();
+      const box = document.getElementById('live-prod-list');
+      if (!box) return;
+      const list = (state.products || []).filter(p => Number(p.stock || 0) > 0 && (!q || String(p.name || '').toLowerCase().includes(q) || String(p.barcode || '').toLowerCase().includes(q))).slice(0, 16);
+      box.innerHTML = list.map(p => `
+        <button type="button" onclick="addLiveSellItem('${esc(p.id)}')" class="p-2 rounded-xl border border-slate-200 hover:border-rose-300 hover:bg-rose-50 text-left transition-all">
+          <div class="font-bold text-[11px] text-slate-900 truncate">${esc(p.name)}</div>
+          <div class="text-[10px] font-black text-rose-700">${esc(formatCurrency(p.price))} · Stock ${Number(p.stock)}</div>
+        </button>
+      `).join('') || '<p class="col-span-2 text-center text-slate-400 py-3">Sin productos con stock</p>';
+    }
+
+    function addLiveSellItem(pid) {
+      const p = (state.products || []).find(x => x.id === pid);
+      if (!p) return;
+      const ex = _liveCart.find(i => i.productId === pid);
+      if (ex) ex.quantity++;
+      else _liveCart.push({ productId: p.id, productName: p.name, unitPrice: Number(p.price || 0), quantity: 1 });
+      renderLiveCartSummary();
+    }
+
+    function renderLiveCartSummary() {
+      const box = document.getElementById('live-cart-summary');
+      if (!box) return;
+      if (!_liveCart.length) {
+        box.innerText = 'Tocá productos arriba para armar el pedido del vivo.';
+        return;
+      }
+      const tot = _liveCart.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
+      box.innerHTML = _liveCart.map(i => `${i.quantity}x ${esc(i.productName)}`).join(' · ') + `<div class="mt-1 text-xs font-black text-rose-700">Total productos: ${esc(formatCurrency(tot))}</div>`;
+    }
+
+    async function submitLiveSellOrder() {
+      const cname = (document.getElementById('live-customer-name')?.value || '').trim();
+      const cphone = (document.getElementById('live-customer-phone')?.value || '').trim();
+      if (!cname) return showToast('Escribí el @usuario o nombre del cliente', 'error');
+      if (!_liveCart.length) return showToast('Sumá al menos 1 producto del vivo', 'error');
+      const subtotal = _liveCart.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
+      try {
+        const res = await api('/api/orders', {
+          method: 'POST',
+          body: JSON.stringify({
+            customer_name: cname,
+            customer_phone: cphone,
+            customer_handle: cname.startsWith('@') ? cname : '',
+            delivery_method: 'branch',
+            payment_method: 'mercadopago',
+            items: _liveCart.map(i => ({ productId: i.productId, productName: i.productName, unitPrice: i.unitPrice, quantity: i.quantity, subtotal: i.unitPrice * i.quantity })),
+            subtotal,
+            discount_amount: 0,
+            shipping_cost: 0,
+            total: subtotal,
+            notes: 'Pedido generado en Modo Venta en Vivo'
+          })
+        });
+        if (res.order) {
+          state.orders.unshift(res.order);
+          const link = `${location.origin}/seguimiento.html?code=${res.order.tracking_code}`;
+          navigator.clipboard?.writeText(link).catch(() => {});
+          closeLiveSellModal();
+          renderDispatchesList();
+          showToast(`🔴 ¡Pedido Live ${res.order.folio_number} creado! Link copiado al portapapeles 📋`);
+        }
+      } catch (err) {
+        showToast(err.message || 'No se pudo crear el pedido Live', 'error');
       }
     }
 
