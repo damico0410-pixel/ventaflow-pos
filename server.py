@@ -4812,9 +4812,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     body.get('category') or 'General',
                     body.get('subcategory') or ''
                 )
+                raw_bundle = body.get('bundle_items') if isinstance(body.get('bundle_items'), list) else []
+                clean_bundle = [{'product_id': str(b.get('product_id') or '').strip()[:40], 'qty': max(1, min(99, int(b.get('qty') or 1)))} for b in raw_bundle[:20] if str(b.get('product_id') or '').strip()]
                 conn.execute(
-                    '''INSERT INTO products (id, user_id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, cost_price, category, subcategory, categories_json, weight_grams, stock, min_stock, barcode, sku, image_url, gallery_json, variants_json, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    '''INSERT INTO products (id, user_id, name, description, price, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, cost_price, category, subcategory, categories_json, weight_grams, stock, min_stock, barcode, sku, image_url, gallery_json, variants_json, bundle_items_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
                     (
                         pid, user['id'],
                         prod_name,
@@ -4836,6 +4838,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         clean_img_url,
                         json.dumps(gallery, ensure_ascii=False),
                         json.dumps(variants, ensure_ascii=False),
+                        json.dumps(clean_bundle, ensure_ascii=False),
                         now_iso
                     )
                 )
@@ -6195,6 +6198,100 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             return
 
+        # Dueño: Cambios y Devoluciones (RMA) con ajuste automático de stock (v18)
+        if path.startswith('/api/orders/') and path.endswith('/rma'):
+            oid = path.split('/')[3]
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn, owner_only=True)
+                if not user:
+                    return
+                order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (oid, user['id'])).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                rma_action = str(body.get('action') or 'return').strip().lower()
+                if rma_action not in ('return', 'exchange'):
+                    rma_action = 'return'
+                ret_pid = str(body.get('return_product_id') or '').strip()
+                ret_qty = max(1, int(body.get('return_qty') or 1))
+                ret_var = str(body.get('return_variant') or '').strip()
+                new_pid = str(body.get('new_product_id') or '').strip()
+                new_qty = max(1, int(body.get('new_qty') or 1))
+                new_var = str(body.get('new_variant') or '').strip()
+                reason = str(body.get('reason') or '').strip()[:160]
+
+                if not ret_pid:
+                    self.send_json(400, {'error': 'Seleccioná el producto que devuelve el cliente.'})
+                    return
+
+                detail_parts = []
+                # 1. Reingresar stock del producto devuelto
+                ret_prod = conn.execute('SELECT * FROM products WHERE id = ? AND user_id = ?', (ret_pid, user['id'])).fetchone()
+                if ret_prod:
+                    vlist = []
+                    try:
+                        vlist = json.loads(ret_prod['variants_json'] or '[]')
+                    except Exception:
+                        vlist = []
+                    if ret_var and isinstance(vlist, list) and vlist:
+                        for v in vlist:
+                            if str(v.get('name') or '').strip().lower() == ret_var.lower():
+                                v['stock'] = int(v.get('stock') or 0) + ret_qty
+                                break
+                        new_st = sum(max(0, int(v.get('stock') or 0)) for v in vlist)
+                        conn.execute('UPDATE products SET stock = ?, variants_json = ? WHERE id = ? AND user_id = ?', (new_st, json.dumps(vlist, ensure_ascii=False), ret_pid, user['id']))
+                    else:
+                        conn.execute('UPDATE products SET stock = stock + ? WHERE id = ? AND user_id = ?', (ret_qty, ret_pid, user['id']))
+                    detail_parts.append(f"Reingresa {ret_qty}x {ret_prod['name']}" + (f" ({ret_var})" if ret_var else ''))
+
+                # 2. Si es cambio, descontar stock del producto nuevo
+                if rma_action == 'exchange' and new_pid:
+                    new_prod = conn.execute('SELECT * FROM products WHERE id = ? AND user_id = ?', (new_pid, user['id'])).fetchone()
+                    if not new_prod:
+                        self.send_json(404, {'error': 'Producto de reemplazo no encontrado.'})
+                        return
+                    nvlist = []
+                    try:
+                        nvlist = json.loads(new_prod['variants_json'] or '[]')
+                    except Exception:
+                        nvlist = []
+                    if new_var and isinstance(nvlist, list) and nvlist:
+                        found_nv = False
+                        for v in nvlist:
+                            if str(v.get('name') or '').strip().lower() == new_var.lower():
+                                if int(v.get('stock') or 0) < new_qty:
+                                    self.send_json(400, {'error': f"Stock insuficiente en {new_prod['name']} ({new_var})."})
+                                    return
+                                v['stock'] = int(v.get('stock') or 0) - new_qty
+                                found_nv = True
+                                break
+                        if not found_nv:
+                            self.send_json(400, {'error': 'Tono/variante de reemplazo no encontrado.'})
+                            return
+                        nst = sum(max(0, int(v.get('stock') or 0)) for v in nvlist)
+                        conn.execute('UPDATE products SET stock = ?, variants_json = ? WHERE id = ? AND user_id = ?', (nst, json.dumps(nvlist, ensure_ascii=False), new_pid, user['id']))
+                    else:
+                        cur_n = conn.execute('UPDATE products SET stock = stock - ? WHERE id = ? AND user_id = ? AND stock >= ?', (new_qty, new_pid, user['id'], new_qty))
+                        if cur_n.rowcount == 0:
+                            self.send_json(400, {'error': f"Stock insuficiente en {new_prod['name']}."})
+                            return
+                    detail_parts.append(f"Sale {new_qty}x {new_prod['name']}" + (f" ({new_var})" if new_var else ''))
+
+                if reason:
+                    detail_parts.append(f"Motivo: {reason}")
+                ev_title = 'Cambio de producto registrado (RMA)' if rma_action == 'exchange' else 'Devolución registrada (RMA)'
+                new_tl = append_timeline_event(order['timeline_json'], 'rma', ev_title, ' · '.join(detail_parts))
+                conn.execute('UPDATE orders SET timeline_json = ? WHERE id = ?', (new_tl, oid))
+                conn.commit()
+                updated_o = conn.execute('SELECT * FROM orders WHERE id = ?', (oid,)).fetchone()
+                prods_all = [slim_product_for_client(dict(p)) for p in conn.execute('SELECT * FROM products WHERE user_id = ? ORDER BY created_at DESC', (user['id'],)).fetchall()]
+                notify_order_realtime(updated_o['tracking_code'])
+                self.send_json(200, {'ok': True, 'order': slim_order_for_client(dict(updated_o), conn), 'products': prods_all})
+            finally:
+                conn.close()
+            return
+
         # Consulta en vivo bajo demanda con Correo Argentino (caché 3 min por guía)
         if path.startswith('/api/public/track/') and path.endswith('/refresh-carrier'):
             if not SHIELD.check_rate('track_ca_ref', ip, limit=6, window_sec=60):
@@ -6506,6 +6603,22 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                                 self.send_json(400, {'error': f"Stock agotado para {prod['name']}."})
                                 return
 
+                        # Si es un Combo / Kit armado, descontar también el stock real de sus componentes
+                        if 'bundle_items_json' in prod.keys() and (prod['bundle_items_json'] or '').strip() not in ('', '[]'):
+                            try:
+                                b_items = json.loads(prod['bundle_items_json'] or '[]')
+                                if isinstance(b_items, list):
+                                    for bi in b_items:
+                                        comp_pid = str(bi.get('product_id') or '').strip()
+                                        comp_qty = max(1, int(bi.get('qty') or 1)) * qty
+                                        if comp_pid and comp_pid != prod['id']:
+                                            conn.execute(
+                                                'UPDATE products SET stock = CASE WHEN stock >= ? THEN stock - ? ELSE 0 END WHERE id = ? AND user_id = ?',
+                                                (comp_qty, comp_qty, comp_pid, owner['id'])
+                                            )
+                            except Exception:
+                                pass
+
                         uprice, matched_wh_min, is_surtido_wh = resolve_wholesale_unit_price(prod, qty, cart_wholesale_unlocked)
                         is_item_wh = matched_wh_min > 0
                         ucost = float(prod['cost_price'] or 0)
@@ -6628,6 +6741,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                             for cc in cur_coupons:
                                 if str(cc.get('code') or '').strip().upper() == coupon_applied_code:
                                     cc['uses_count'] = int(cc.get('uses_count') or 0) + 1
+                                    if str(cc.get('type') or '') == 'referral':
+                                        cc['referral_sales_total'] = round(float(cc.get('referral_sales_total') or 0) + float(net_merchandise), 2)
                                     changed_c = True
                                     break
                             if changed_c:
@@ -7284,6 +7399,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     body['wholesale_cart_min_amount'] = max(0.0, float(body['wholesale_cart_min_amount'] or 0))
                 if 'unpaid_cancel_hours' in body:
                     body['unpaid_cancel_hours'] = max(0, min(168, int(body['unpaid_cancel_hours'] or 0)))
+                if 'mp_fee_pct' in body:
+                    body['mp_fee_pct'] = round(max(0.0, min(30.0, float(body['mp_fee_pct'] or 0))), 2)
 
                 if 'coupons' in body and isinstance(body['coupons'], list):
                     clean_coupons = []
@@ -7306,6 +7423,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         entry = {
                             'code': code_c, 'type': ctype_c, 'pct': 0, 'amount': 0,
                             'min_amount': min_c, 'scope': scope_c, 'referrer_name': ref_c,
+                            'commission_pct': round(max(0.0, min(50.0, float(c.get('commission_pct') or 0))), 2),
+                            'referral_sales_total': round(max(0.0, float(c.get('referral_sales_total') or 0)), 2),
+                            'commission_paid': round(max(0.0, float(c.get('commission_paid') or 0)), 2),
                             'uses_count': uses_c, 'active': bool(c.get('active', True))
                         }
                         if ctype_c in ('free_shipping', '2x1', '3x2'):
@@ -7331,7 +7451,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol',
                     'tax_label', 'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link',
                     'cash_on_delivery', 'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct', 'auto_promo_scope',
-                    'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'wholesale_rules_json', 'unpaid_cancel_hours', 'coupons_json', 'categories_json',
+                    'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'wholesale_rules_json', 'unpaid_cancel_hours', 'mp_fee_pct', 'coupons_json', 'categories_json',
                     'shipping_local_rate', 'shipping_regional_rate', 'shipping_patagonia_rate', 'shipping_flat_rate',
                     'shipping_branch_rate', 'free_shipping_min',
                     'allow_pickup', 'auto_correo_shipping', 'next_folio_number', 'receipt_footer_message', 'mp_access_token',
@@ -7368,7 +7488,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if variants is not None and len(variants) > 0:
                     stock_val = sum(max(0, int(v.get('stock') or 0)) for v in variants)
 
-                existing = conn.execute('SELECT description, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, category, subcategory, categories_json, weight_grams, image_url, gallery_json, variants_json FROM products WHERE id = ? AND user_id = ?', (pid, user['id'])).fetchone()
+                existing = conn.execute('SELECT description, compare_price, wholesale_min_qty, wholesale_price, wholesale_tiers_json, category, subcategory, categories_json, weight_grams, image_url, gallery_json, variants_json, bundle_items_json FROM products WHERE id = ? AND user_id = ?', (pid, user['id'])).fetchone()
                 if not existing:
                     self.send_json(404, {'error': 'Producto no encontrado'})
                     return
@@ -7433,9 +7553,14 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     extra_only = ex_pcats[1:] if isinstance(ex_pcats, list) and len(ex_pcats) > 1 else []
                     pcats_list, prim_cat, prim_sub = sanitize_product_categories(extra_only, raw_cat_in, subcat_val)
                 weight_val = max(1, min(50000, int(body.get('weight_grams') or 20))) if 'weight_grams' in body else (int(existing['weight_grams'] or 20) if 'weight_grams' in existing.keys() else 20)
+                if 'bundle_items' in body and isinstance(body['bundle_items'], list):
+                    clean_bundle_u = [{'product_id': str(b.get('product_id') or '').strip()[:40], 'qty': max(1, min(99, int(b.get('qty') or 1)))} for b in body['bundle_items'][:20] if str(b.get('product_id') or '').strip() and str(b.get('product_id') or '').strip() != pid]
+                    bundle_json_val = json.dumps(clean_bundle_u, ensure_ascii=False)
+                else:
+                    bundle_json_val = (existing['bundle_items_json'] if 'bundle_items_json' in existing.keys() else '[]') or '[]'
                 conn.execute(
                     '''UPDATE products
-                       SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ?, category = ?, subcategory = ?, categories_json = ?, weight_grams = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?
+                       SET name = ?, description = ?, price = ?, compare_price = ?, wholesale_min_qty = ?, wholesale_price = ?, wholesale_tiers_json = ?, cost_price = ?, category = ?, subcategory = ?, categories_json = ?, weight_grams = ?, stock = ?, min_stock = ?, barcode = ?, sku = ?, image_url = ?, gallery_json = ?, variants_json = ?, bundle_items_json = ?
                        WHERE id = ? AND user_id = ?''',
                     (
                         prod_name,
@@ -7457,6 +7582,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         img_url or '',
                         gal_json,
                         var_json or '[]',
+                        bundle_json_val,
                         pid, user['id']
                     )
                 )

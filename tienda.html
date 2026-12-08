@@ -376,6 +376,12 @@
           </div>
         </div>
 
+        <!-- Smart Cart Upsell (v18) -->
+        <div id="smart-cart-upsell" class="hidden p-3.5 bg-gradient-to-r from-fuchsia-50 to-purple-50 border border-fuchsia-200 rounded-2xl space-y-2">
+          <p id="smart-cart-upsell-msg" class="text-xs font-extrabold text-purple-950"></p>
+          <div id="smart-cart-upsell-items" class="grid grid-cols-2 gap-2"></div>
+        </div>
+
         <!-- 1. Delivery Method -->
         <div id="delivery-selector-wrap" class="space-y-2.5 pt-3 border-t border-slate-200/80">
           <label class="text-xs font-extrabold uppercase tracking-wider text-slate-800 block">1. ¿Cómo quieres recibir tu compra?</label>
@@ -1911,6 +1917,53 @@
       return 0;
     }
 
+    function renderSmartCartUpsell(totals, totalUnits) {
+      const box = document.getElementById('smart-cart-upsell');
+      const msgEl = document.getElementById('smart-cart-upsell-msg');
+      const itemsEl = document.getElementById('smart-cart-upsell-items');
+      if (!box || !msgEl || !itemsEl) return;
+      if (!cart.length) { box.classList.add('hidden'); return; }
+
+      const freeMin = Number(store?.free_shipping_min || 0);
+      const autoType = String(store?.auto_promo_type || 'none').toLowerCase();
+      const autoPct = Number(store?.auto_promo_pct || 0);
+      let msg = '';
+      if (freeMin > 0 && totals.netMerch < freeMin) {
+        msg = `🚚 ¡Te faltan ${fmt(freeMin - totals.netMerch)} para desbloquear ENVÍO GRATIS! Sumá alguno de estos:`;
+      } else if ((autoType === '2x1' || (autoType === 'second_unit_pct' && autoPct > 0)) && totalUnits % 2 === 1) {
+        msg = autoType === '2x1'
+          ? '🔥 ¡Llevás cantidad impar! Agregá 1 producto más y te bonificamos el de menor valor (2x1):'
+          : `✨ ¡Agregá 1 unidad más y activá -${autoPct}% OFF en la 2ª unidad!`;
+      }
+      if (!msg) { box.classList.add('hidden'); return; }
+
+      const inCartIds = new Set(cart.map(c => c.product_id));
+      const suggestions = (products || [])
+        .filter(p => Number(p.stock || 0) > 0 && (!Array.isArray(p.variants) || !p.variants.length) && !inCartIds.has(p.id))
+        .slice(0, 2);
+      if (!suggestions.length) { box.classList.add('hidden'); return; }
+
+      msgEl.innerText = msg;
+      itemsEl.innerHTML = suggestions.map(p => `
+        <button type="button" onclick="quickAddUpsellProduct('${esc(p.id)}')" class="flex items-center justify-between gap-1.5 p-2 bg-white hover:bg-purple-50 border border-purple-200 rounded-xl text-left transition-all">
+          <div class="min-w-0">
+            <div class="text-[11px] font-bold text-slate-800 truncate">${esc(p.name)}</div>
+            <div class="text-[10px] font-black text-purple-700">${esc(fmt(p.price))}</div>
+          </div>
+          <span class="px-2 py-1 rounded-lg bg-purple-600 text-white font-black text-[10px] shrink-0">+ Sumar</span>
+        </button>
+      `).join('');
+      box.classList.remove('hidden');
+    }
+
+    function quickAddUpsellProduct(pid) {
+      const p = (products || []).find(x => x.id === pid);
+      if (!p) return;
+      addToCart(p, '');
+      renderCartDrawer();
+      showToast(`✨ ${p.name} sumado al carrito`);
+    }
+
     function computeTotals() {
       const subtotal = cart.reduce((s, i) => s + getEffectiveUnitPrice(i) * i.quantity, 0);
       let disc = 0;
@@ -2038,6 +2091,7 @@
       document.getElementById('drawer-total').innerText = fmt(t.total);
 
       const whProg = document.getElementById('wh-surtido-progress');
+      renderSmartCartUpsell(t, count);
       const whMinQ = Number(store?.wholesale_cart_min_qty || 0);
       if (whProg && whMinQ > 0) {
         whProg.classList.remove('hidden');

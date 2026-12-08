@@ -829,6 +829,31 @@
           <strong>📊 ¿Cómo se calcula tu Ganancia Limpia?</strong> El sistema toma únicamente tus <strong>pedidos activos</strong> (los pedidos anulados se excluyen automáticamente), resta el <strong>Costo de Reposición</strong> cargado en cada producto y resta tus <strong>Gastos Operativos</strong> (bolsas, envíos, publicidad, alquiler). Toca <strong>Excel .CSV</strong> arriba para descargar toda la contabilidad lista para abrir en Excel.
         </div>
 
+        <!-- Ganancia Neta Real post-Comisión Mercado Pago (v18) -->
+        <div class="bg-white rounded-3xl p-4 shadow-sm border border-emerald-200 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="font-black text-xs text-slate-900">💎 Ganancia Neta Real en Mano (post-Comisión MP)</h4>
+              <p class="text-[10px] text-slate-500">Descuenta automáticamente la comisión de Mercado Pago sobre tus cobros con MP del período</p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <label class="text-[10px] font-bold text-slate-600">Comisión MP %:</label>
+              <input id="audit-mp-fee-input" type="number" min="0" max="30" step="0.1" placeholder="Ej: 4.99" class="w-16 px-2 py-1 rounded-xl border border-slate-200 font-black text-xs text-center">
+              <button type="button" onclick="saveAuditMpFeePct()" class="px-2.5 py-1 rounded-xl bg-slate-900 text-white font-bold text-[10px]">Guardar</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-center">
+            <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200">
+              <span class="text-[9px] font-bold text-amber-800 uppercase block">Comisión MP Estimada</span>
+              <span id="audit-mp-fee-total" class="text-sm font-black text-amber-900">$ 0</span>
+            </div>
+            <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+              <span class="text-[9px] font-bold text-emerald-800 uppercase block">Ganancia Limpia Real</span>
+              <span id="audit-real-net-profit" class="text-sm font-black text-emerald-800">$ 0</span>
+            </div>
+          </div>
+        </div>
+
         <!-- Balance por Período -->
         <div class="bg-white rounded-3xl p-4 shadow-sm border border-purple-100 space-y-3">
           <div class="flex items-center justify-between gap-2 border-b border-purple-50 pb-2 flex-wrap">
@@ -1533,9 +1558,15 @@
               </select>
             </div>
 
-            <div id="promo-code-referrer-wrap" class="hidden">
-              <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Nombre del Referidor / Influencer</label>
-              <input id="promo-code-referrer" type="text" maxlength="60" placeholder="Ej: CamilaMakeup" class="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-bold text-slate-800 outline-none focus:border-purple-400">
+            <div id="promo-code-referrer-wrap" class="hidden grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Nombre del Referidor</label>
+                <input id="promo-code-referrer" type="text" maxlength="60" placeholder="Ej: CamilaMakeup" class="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-bold text-slate-800 outline-none focus:border-purple-400">
+              </div>
+              <div>
+                <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Comisión Referidor (%)</label>
+                <input id="promo-code-comm-pct" type="number" min="0" max="50" step="0.5" placeholder="Ej: 10" class="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-black text-slate-800 outline-none focus:border-purple-400">
+              </div>
             </div>
 
             <div>
@@ -2465,6 +2496,44 @@
       </div>
       <div id="coupons-list-box" class="space-y-1.5 max-h-52 overflow-y-auto"></div>
       <button type="button" onclick="saveCouponsModal()" class="w-full py-3 vf-brand-grad text-white font-extrabold rounded-2xl shadow">Guardar Cupones ✨</button>
+    </div>
+  </div>
+
+  <!-- MODAL: CAMBIOS Y DEVOLUCIONES (RMA) EN 1 CLIC (v18) -->
+  <div id="modal-order-rma" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 hidden no-print" style="z-index: 9000;">
+    <div class="bg-white w-full max-w-md rounded-[28px] p-5 shadow-2xl space-y-3 text-xs border border-purple-100 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+        <div>
+          <h3 class="font-black text-sm text-slate-900">🔄 Cambio o Devolución (RMA)</h3>
+          <p id="rma-order-subtitle" class="text-[10px] text-slate-500">Reingresa stock devuelto y descuenta el reemplazo automáticamente</p>
+        </div>
+        <button type="button" onclick="closeRmaModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="space-y-2.5">
+        <div>
+          <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Tipo de operación</label>
+          <select id="rma-action" onchange="document.getElementById('rma-new-wrap').classList.toggle('hidden', this.value !== 'exchange')" class="w-full p-2.5 rounded-xl border border-slate-200 bg-slate-50 font-bold">
+            <option value="exchange">🔄 Cambio por otro producto / tono</option>
+            <option value="return">↩️ Devolución (reingresa stock)</option>
+          </select>
+        </div>
+        <div>
+          <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Producto que devuelve el cliente</label>
+          <select id="rma-return-item" class="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-bold"></select>
+        </div>
+        <div id="rma-new-wrap" class="space-y-2 p-3 rounded-2xl bg-purple-50/60 border border-purple-100">
+          <label class="text-[10px] font-black text-purple-900 uppercase block">Producto nuevo que se lleva</label>
+          <select id="rma-new-product" class="w-full p-2.5 rounded-xl border border-purple-200 bg-white font-bold"></select>
+          <input id="rma-new-variant" type="text" placeholder="Tono / Variante nueva (si aplica)" class="w-full p-2 rounded-xl border border-purple-200 bg-white text-xs">
+        </div>
+        <div>
+          <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Motivo / Nota</label>
+          <input id="rma-reason" type="text" placeholder="Ej: Cambió tono Nude por Rosa" class="w-full p-2.5 rounded-xl border border-slate-200 bg-white">
+        </div>
+        <button type="button" onclick="submitOrderRma()" class="w-full py-3 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs shadow">
+          Confirmar y Ajustar Stock Automáticamente ✅
+        </button>
+      </div>
     </div>
   </div>
 
@@ -5217,6 +5286,7 @@
                 ${!dGate.ready && isUnshipped && !(currentUser && currentUser.scope === 'staff') ? `<button onclick="confirmOrderShippingPayment('${safeId}', 'toggle_override')" class="px-2.5 py-1 bg-slate-100 text-slate-700 font-bold rounded-xl text-[10px]" title="Habilitar despacho manualmente">🔓 Habilitar</button>` : ''}
                 <button onclick="openOrderChatModal('${safeId}')" class="px-2.5 py-1 ${Number(o.unread_chat_count) > 0 ? 'bg-rose-600 text-white animate-pulse' : 'bg-violet-100 text-violet-900'} font-extrabold rounded-xl text-[10px]">💬 Chat${Number(o.unread_chat_count) > 0 ? ' (' + Number(o.unread_chat_count) + ')' : ''}</button>
                 <button onclick="openAntiClaimCertificate('${safeId}')" class="px-2.5 py-1 bg-slate-900 text-white font-bold rounded-xl text-[10px]" title="Ver e imprimir Certificado Digital Anti-Reclamos">🛡️ Certificado</button>
+                ${!(currentUser && currentUser.scope === 'staff') ? `<button onclick="openRmaModal('${safeId}')" class="px-2.5 py-1 bg-fuchsia-50 text-fuchsia-800 border border-fuchsia-200 font-bold rounded-xl text-[10px]" title="Registrar cambio o devolución con ajuste automático de stock">🔄 Cambio/Devol.</button>` : ''}
                 <button onclick="copyOrderForCorreo('${safeId}')" class="px-2.5 py-1 bg-sky-50 text-sky-900 border border-sky-200 font-bold rounded-xl text-[10px]" title="Copiar destinatario y CP para pegar en Correo Argentino">📋 Copiar p/ Correo</button>
                 ${(o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing') ? `<button onclick="openPackVerifyModal('${safeId}')" class="px-2.5 py-1 bg-emerald-100 text-emerald-950 font-extrabold rounded-xl text-[10px]">📸 Armar / Foto</button>` : ''}
                 ${o.packing_photo_url ? `<span class="px-2 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold rounded-xl text-[10px]">📸 Con foto</span>` : ''}
@@ -8017,6 +8087,15 @@
       if (document.getElementById('audit-pay-transfer')) document.getElementById('audit-pay-transfer').innerText = formatCurrency(sumTr);
       if (document.getElementById('audit-pay-cash')) document.getElementById('audit-pay-cash').innerText = formatCurrency(sumCa);
 
+      // Ganancia Neta Real post-comisión MP (v18)
+      const mpFeePct = Number(state.profile?.mp_fee_pct || 0);
+      const feeInp = document.getElementById('audit-mp-fee-input');
+      if (feeInp && document.activeElement !== feeInp) feeInp.value = mpFeePct || '';
+      const mpFeeTotal = Math.round(sumMp * (mpFeePct / 100) * 100) / 100;
+      const realNetProfit = Math.round((todayProfit - mpFeeTotal) * 100) / 100;
+      if (document.getElementById('audit-mp-fee-total')) document.getElementById('audit-mp-fee-total').innerText = formatCurrency(mpFeeTotal);
+      if (document.getElementById('audit-real-net-profit')) document.getElementById('audit-real-net-profit').innerText = formatCurrency(realNetProfit);
+
       // Métricas de Velocidad de Despacho y Logística
       const packedToday = activeOrders.filter(o => {
         const tl = safeParseTimeline(o.timeline_json);
@@ -8892,6 +8971,14 @@
           ? (c.scope === 'same_product' ? 'Mismo prod./tonos' : 'Menor valor carrito')
           : '';
         const refTxt = ct === 'referral' && c.referrer_name ? `Por: ${esc(c.referrer_name)}` : '';
+        const commPct = Number(c.commission_pct || 0);
+        const refSales = Number(c.referral_sales_total || 0);
+        const commEarned = Math.round(refSales * (commPct / 100) * 100) / 100;
+        const commPaid = Number(c.commission_paid || 0);
+        const commOwed = Math.max(0, Math.round((commEarned - commPaid) * 100) / 100);
+        const commTxt = (ct === 'referral' && commPct > 0)
+          ? `· 💰 Ventas ${sym} ${refSales.toLocaleString('es-AR')} · Com. ${commPct}% = ${sym} ${commOwed.toLocaleString('es-AR')} pend.`
+          : '';
         const minTxt = Number(c.min_amount || 0) > 0 ? `Mín. ${sym} ${Number(c.min_amount).toLocaleString('es-AR')}` : 'Sin mínimo';
         const usesTxt = `${Number(c.uses_count || 0)} uso${Number(c.uses_count || 0) === 1 ? '' : 's'}`;
 
@@ -8907,9 +8994,11 @@
                 <span>${minTxt}</span>
                 ${scopeTxt ? `<span>· 🎯 ${scopeTxt}</span>` : ''}
                 ${refTxt ? `<span>· 👤 ${refTxt}</span>` : ''}
+                ${commTxt ? `<span class="text-emerald-700 font-bold">${commTxt}</span>` : ''}
               </div>
             </div>
             <div class="flex items-center gap-1.5">
+              ${(ct === 'referral' && commOwed > 0) ? `<button type="button" onclick="settleReferralCommission(${idx})" class="px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 font-black text-[10px]">💰 Liquidar</button>` : ''}
               <button type="button" onclick="copyPromoCode('${esc(c.code)}')" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold text-[10px]">📋 Copiar</button>
               <button type="button" onclick="sharePromoCodeWhatsApp('${esc(c.code)}', '${esc(badgeTxt)}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 font-bold text-[10px]">📲 Compartir</button>
               <button type="button" onclick="deletePromoCodeFromTab(${idx})" class="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 font-bold text-[10px]">🗑️</button>
@@ -8945,6 +9034,7 @@
       const val = Number(document.getElementById('promo-code-val')?.value || 0);
       const scope = document.getElementById('promo-code-scope')?.value || 'cart_lowest';
       const referrer_name = (document.getElementById('promo-code-referrer')?.value || '').trim().slice(0, 60);
+      const commission_pct = Math.max(0, Math.min(50, Number(document.getElementById('promo-code-comm-pct')?.value || 0)));
       const min_amount = Math.max(0, Number(document.getElementById('promo-code-min')?.value || 0));
 
       if (!code) return showToast('Escribí un código primero (ej: PROMO15)', 'error');
@@ -8962,6 +9052,9 @@
         pct: ['pct', 'second_unit_pct', 'referral'].includes(type) ? val : 0,
         amount: type === 'fixed' ? val : 0,
         min_amount, scope, referrer_name,
+        commission_pct: type === 'referral' ? commission_pct : 0,
+        referral_sales_total: existingIdx >= 0 ? Number(coupons[existingIdx].referral_sales_total || 0) : 0,
+        commission_paid: existingIdx >= 0 ? Number(coupons[existingIdx].commission_paid || 0) : 0,
         uses_count: existingIdx >= 0 ? Number(coupons[existingIdx].uses_count || 0) : 0,
         active: true
       };
@@ -9013,6 +9106,94 @@
       const storeUrl = state.profile?.slug ? `${location.origin}/tienda/${state.profile.slug}` : location.origin;
       const txt = `🎉 ¡Tenés un beneficio en *${state.profile?.name || 'nuestra tienda'}*!\nUsá el código *${code}* (${label}) al finalizar tu compra acá:\n${storeUrl}`;
       window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
+    }
+
+    async function settleReferralCommission(idx) {
+      let coupons = [];
+      try { coupons = JSON.parse(state.profile?.coupons_json || '[]'); } catch { coupons = []; }
+      if (!Array.isArray(coupons) || !coupons[idx]) return;
+      const c = coupons[idx];
+      const earned = Math.round(Number(c.referral_sales_total || 0) * (Number(c.commission_pct || 0) / 100) * 100) / 100;
+      c.commission_paid = earned;
+      try {
+        const res = await api('/api/store/profile', { method: 'PUT', body: JSON.stringify({ coupons }) });
+        if (res.profile) state.profile = res.profile;
+        renderPromosTab();
+        showToast(`💰 Comisión de ${c.referrer_name || c.code} marcada como liquidada`);
+      } catch (err) {
+        showToast(err.message || 'Error liquidando comisión', 'error');
+      }
+    }
+
+    async function saveAuditMpFeePct() {
+      const val = Math.max(0, Math.min(30, Number(document.getElementById('audit-mp-fee-input')?.value || 0)));
+      try {
+        const res = await api('/api/store/profile', { method: 'PUT', body: JSON.stringify({ mp_fee_pct: val }) });
+        if (res.profile) state.profile = res.profile;
+        renderAuditModule();
+        showToast(`✅ Comisión MP (${val}%) guardada`);
+      } catch (err) {
+        showToast(err.message || 'Error guardando comisión MP', 'error');
+      }
+    }
+
+    let _activeRmaOrderId = null;
+    function openRmaModal(orderId) {
+      const o = state.orders.find(x => x.id === orderId);
+      if (!o) return;
+      _activeRmaOrderId = orderId;
+      let items = [];
+      try { items = JSON.parse(o.items_json || '[]'); } catch {}
+      document.getElementById('rma-order-subtitle').innerText = `${o.folio_number} • ${o.customer_name}`;
+      const retSel = document.getElementById('rma-return-item');
+      if (retSel) {
+        retSel.innerHTML = items.map(i => `<option value="${esc(i.productId || '')}" data-var="${esc(i.variantName || '')}" data-qty="${Number(i.quantity || 1)}">${Number(i.quantity)}x ${esc(i.productName)}</option>`).join('');
+      }
+      const newSel = document.getElementById('rma-new-product');
+      if (newSel) {
+        newSel.innerHTML = (state.products || []).map(p => `<option value="${esc(p.id)}">${esc(p.name)} (Stock: ${Number(p.stock || 0)})</option>`).join('');
+      }
+      document.getElementById('rma-action').value = 'exchange';
+      document.getElementById('rma-new-wrap').classList.remove('hidden');
+      document.getElementById('rma-new-variant').value = '';
+      document.getElementById('rma-reason').value = '';
+      document.getElementById('modal-order-rma').classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeRmaModal() {
+      document.getElementById('modal-order-rma').classList.add('hidden');
+      _activeRmaOrderId = null;
+    }
+
+    async function submitOrderRma() {
+      if (!_activeRmaOrderId) return;
+      const action = document.getElementById('rma-action')?.value || 'return';
+      const retSel = document.getElementById('rma-return-item');
+      const opt = retSel?.selectedOptions?.[0];
+      const return_product_id = retSel?.value || '';
+      const return_variant = opt?.dataset?.var || '';
+      const return_qty = 1;
+      const new_product_id = document.getElementById('rma-new-product')?.value || '';
+      const new_variant = (document.getElementById('rma-new-variant')?.value || '').trim();
+      const reason = (document.getElementById('rma-reason')?.value || '').trim();
+      try {
+        const res = await api(`/api/orders/${encodeURIComponent(_activeRmaOrderId)}/rma`, {
+          method: 'POST',
+          body: JSON.stringify({ action, return_product_id, return_variant, return_qty, new_product_id, new_variant, new_qty: 1, reason })
+        });
+        if (res.order) {
+          const idx = state.orders.findIndex(x => x.id === _activeRmaOrderId);
+          if (idx >= 0) state.orders[idx] = res.order;
+        }
+        if (Array.isArray(res.products)) state.products = res.products;
+        closeRmaModal();
+        renderDispatchesList();
+        renderCatalogList();
+        showToast(action === 'exchange' ? '🔄 Cambio registrado y stock actualizado ✅' : '↩️ Devolución registrada y stock reingresado ✅');
+      } catch (err) {
+        showToast(err.message || 'No se pudo procesar el cambio/devolución', 'error');
+      }
     }
 
     let deferredInstallPrompt = null;
