@@ -765,6 +765,29 @@
         document.getElementById('hero-title').innerText = store.name;
         document.getElementById('footer-store-copy').innerText = `${store.name} · Tienda Online Oficial`;
 
+        // Constructor Visual v20 (desacoplado 100% de productos, precios y pagos)
+        if (store.builder && Array.isArray(store.builder.blocks)) {
+          const heroSec = document.getElementById('hero-title')?.closest('section');
+          if (heroSec && store.builder.hero_bg) heroSec.style.background = store.builder.hero_bg;
+          const heroBlk = store.builder.blocks.find(b => b.type === 'hero' && b.enabled !== false);
+          if (heroBlk) {
+            if (heroBlk.title) document.getElementById('hero-title').innerText = heroBlk.title;
+            if (heroBlk.subtitle && document.getElementById('st-info')) document.getElementById('st-info').innerText = heroBlk.subtitle;
+          }
+          const marqBlk = store.builder.blocks.find(b => b.type === 'marquee' && b.enabled !== false && b.text);
+          if (marqBlk && document.getElementById('st-promo-text')) {
+            document.getElementById('st-promo-text').innerText = marqBlk.text;
+          }
+          const cdBlk = store.builder.blocks.find(b => b.type === 'countdown' && b.enabled !== false);
+          if (cdBlk && document.getElementById('st-promo-text')) {
+            document.getElementById('st-promo-text').innerText = `⏱️ ${cdBlk.title || 'OFERTA RELÁMPAGO'} · ¡Válida por ${Number(cdBlk.minutes || 60)} min!`;
+          }
+          const banBlk = store.builder.blocks.find(b => b.type === 'banner' && b.enabled !== false && b.title);
+          if (banBlk && document.getElementById('st-subtitle')) {
+            document.getElementById('st-subtitle').innerText = banBlk.title;
+          }
+        }
+
         const infoParts = [];
         if (store.address) infoParts.push(store.address);
         if (store.instagram) infoParts.push(store.instagram);

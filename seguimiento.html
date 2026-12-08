@@ -1350,6 +1350,7 @@
               <span>${esc(fmt(o.total))}</span>
             </div>
             ${o.carrier_tracking_number ? `<div class="flex justify-between pt-1 border-t border-slate-200 text-sky-800 font-bold"><span>Guía ${esc(o.carrier_name || 'Correo Argentino')}</span><span class="font-mono">${esc(o.carrier_tracking_number)}</span></div>` : ''}
+            ${o.fiscal_invoice && o.fiscal_invoice.cae ? `<div class="pt-1.5 border-t border-slate-200 flex items-center justify-between gap-2 text-emerald-800 font-bold"><span>🧾 Factura ARCA · CAE ${esc(o.fiscal_invoice.cae)}</span>${o.fiscal_invoice.qr_url ? `<a href="${esc(o.fiscal_invoice.qr_url)}" target="_blank" class="underline text-sky-700">Ver QR ↗</a>` : ''}</div>` : ''}
           `;
         }
 
