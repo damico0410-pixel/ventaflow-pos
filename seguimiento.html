@@ -342,59 +342,93 @@
             </button>
           </section>
 
+          <!-- Dispatch Gate & Separate Shipping Payment Banner (v18) -->
+          <section id="dispatch-gate-banner" class="hidden rounded-3xl p-4 sm:p-5 border-2 shadow-sm space-y-2 no-print"></section>
+
+          <section id="shipping-pay-card" class="hidden bg-gradient-to-br from-amber-50 to-orange-50 border-2 border-amber-300 rounded-3xl p-5 sm:p-6 space-y-3 shadow-sm no-print">
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <span class="text-[11px] font-black uppercase tracking-wider text-amber-800 block">🚚 Pago de Envío Requerido para Despachar</span>
+                <p id="shipping-pay-desc" class="text-xs sm:text-sm font-bold text-slate-800 mt-1">Tu compra está registrada. Aboná el costo del envío para habilitar automáticamente el despacho.</p>
+              </div>
+              <span id="shipping-pay-amount-pill" class="px-3 py-1 rounded-full bg-amber-200 text-amber-950 font-black text-sm shrink-0">$ 0</span>
+            </div>
+            <button type="button" id="btn-pay-shipping-mp" onclick="payShippingWithMercadoPago()" class="w-full py-3.5 bg-sky-600 hover:bg-sky-700 text-white font-extrabold rounded-2xl text-sm shadow-md transition-all">
+              💳 Pagar Envío con Mercado Pago y Habilitar Despacho
+            </button>
+          </section>
+
           <!-- Spacious Address & Postal Code Card -->
           <section id="self-address-card" class="hidden bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0">
-                <span class="text-xs font-extrabold uppercase tracking-wider text-slate-400 block">📍 Dirección de Entrega</span>
+                <span class="text-xs font-extrabold uppercase tracking-wider text-slate-400 block">📍 Dirección o Sucursal Oficial de Retiro</span>
                 <p id="current-addr-text" class="text-sm font-bold text-slate-800 mt-1 leading-snug"></p>
               </div>
               <button type="button" onclick="toggleAddressForm()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs shrink-0 no-print">
-                ✏️ Modificar
+                ✏️ Elegir / Editar
               </button>
             </div>
 
             <div id="sa-missing-banner" class="hidden p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-bold"></div>
 
             <form id="self-address-form" onsubmit="submitSelfAddress(event)" class="hidden space-y-3 pt-3 border-t border-slate-100 no-print">
-              <p class="text-xs text-slate-500">Verifica o completa tus 7 datos exactos para Correo Argentino antes de imprimir la etiqueta:</p>
+              <p class="text-xs text-slate-500">Elegí cómo querés recibir tu pedido (cotización oficial de Correo Argentino al instante):</p>
+              <div class="grid grid-cols-3 gap-1.5">
+                <button type="button" id="sa-mode-branch" onclick="setTrackDeliveryMode('branch')" class="py-2 px-2 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-extrabold text-[11px] transition-all">🏢 Sucursal Correo</button>
+                <button type="button" id="sa-mode-delivery" onclick="setTrackDeliveryMode('delivery')" class="py-2 px-2 rounded-xl border-2 border-purple-500 bg-purple-50 text-purple-900 font-extrabold text-[11px] transition-all">🏠 Domicilio</button>
+                <button type="button" id="sa-mode-pickup" onclick="setTrackDeliveryMode('pickup')" class="py-2 px-2 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-extrabold text-[11px] transition-all">🏪 Retiro Local</button>
+              </div>
+
               <div>
                 <label class="text-xs font-semibold text-slate-600 block mb-1">Mail (requerido por Correo Argentino) *</label>
                 <input type="email" id="sa-email" placeholder="Ej: tuemail@correo.com" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-medium">
               </div>
-              <div>
-                <label class="text-xs font-semibold text-slate-600 block mb-1">Calle, Altura, Piso y Depto *</label>
-                <input type="text" id="sa-street" placeholder="Ej: Av. Belgrano 1240, 2B" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-medium">
+
+              <div id="sa-shipping-fields" class="space-y-3">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="text-xs font-semibold text-slate-600 block mb-1">Provincia *</label>
+                    <input type="text" id="sa-prov" list="sa-ar-provinces" onchange="loadTrackCorreoBranches()" placeholder="Ej: Buenos Aires" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl">
+                    <datalist id="sa-ar-provinces">
+                      <option value="Ciudad Autónoma de Buenos Aires"></option><option value="Buenos Aires"></option><option value="Catamarca"></option><option value="Chaco"></option><option value="Chubut"></option><option value="Córdoba"></option><option value="Corrientes"></option><option value="Entre Ríos"></option><option value="Formosa"></option><option value="Jujuy"></option><option value="La Pampa"></option><option value="La Rioja"></option><option value="Mendoza"></option><option value="Misiones"></option><option value="Neuquén"></option><option value="Río Negro"></option><option value="Salta"></option><option value="San Juan"></option><option value="San Luis"></option><option value="Santa Cruz"></option><option value="Santa Fe"></option><option value="Santiago del Estero"></option><option value="Tierra del Fuego"></option><option value="Tucumán"></option>
+                    </datalist>
+                  </div>
+                  <div>
+                    <label class="text-xs font-semibold text-slate-600 block mb-1">Código Postal *</label>
+                    <input type="text" id="sa-cp" placeholder="Ej: 1425" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-mono font-bold">
+                  </div>
+                </div>
+
+                <div id="sa-branch-official-wrap" class="hidden space-y-2 p-3 rounded-2xl bg-sky-50/70 border border-sky-200">
+                  <div class="flex items-center justify-between">
+                    <label class="text-xs font-extrabold text-sky-900">🏢 Elegí la Sucursal Oficial de Correo Argentino *</label>
+                    <button type="button" onclick="loadTrackCorreoBranches()" class="text-[11px] font-bold text-sky-700 hover:underline">🔄 Buscar sucursales</button>
+                  </div>
+                  <select id="sa-branch-select" onchange="onTrackBranchSelected()" class="w-full px-3 py-2.5 bg-white border border-sky-300 rounded-xl text-xs font-bold text-slate-800">
+                    <option value="">Elegí primero tu Provincia arriba...</option>
+                  </select>
+                  <input type="text" id="sa-branch" placeholder="O escribí nombre y dirección de sucursal..." class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs">
+                </div>
+
+                <div id="sa-street-wrap" class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="text-xs font-semibold text-slate-600 block mb-1">Calle, Altura, Piso y Depto *</label>
+                    <input type="text" id="sa-street" placeholder="Ej: Av. Belgrano 1240, 2B" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-medium">
+                  </div>
+                  <div>
+                    <label class="text-xs font-semibold text-slate-600 block mb-1">Localidad / Ciudad *</label>
+                    <input type="text" id="sa-city" placeholder="Ej: CABA / Córdoba" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl">
+                  </div>
+                </div>
               </div>
-              <div class="grid grid-cols-2 gap-3">
-                <div>
-                  <label class="text-xs font-semibold text-slate-600 block mb-1">Código Postal *</label>
-                  <input type="text" id="sa-cp" placeholder="Ej: 1425" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-mono font-bold">
-                </div>
-                <div>
-                  <label class="text-xs font-semibold text-slate-600 block mb-1">Localidad / Ciudad *</label>
-                  <input type="text" id="sa-city" placeholder="Ej: CABA / Córdoba" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl">
-                </div>
-              </div>
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label class="text-xs font-semibold text-slate-600 block mb-1">Provincia *</label>
-                  <input type="text" id="sa-prov" list="sa-ar-provinces" placeholder="Ej: Buenos Aires" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl">
-                  <datalist id="sa-ar-provinces">
-                    <option value="Ciudad Autónoma de Buenos Aires"></option><option value="Buenos Aires"></option><option value="Catamarca"></option><option value="Chaco"></option><option value="Chubut"></option><option value="Córdoba"></option><option value="Corrientes"></option><option value="Entre Ríos"></option><option value="Formosa"></option><option value="Jujuy"></option><option value="La Pampa"></option><option value="La Rioja"></option><option value="Mendoza"></option><option value="Misiones"></option><option value="Neuquén"></option><option value="Río Negro"></option><option value="Salta"></option><option value="San Juan"></option><option value="San Luis"></option><option value="Santa Cruz"></option><option value="Santa Fe"></option><option value="Santiago del Estero"></option><option value="Tierra del Fuego"></option><option value="Tucumán"></option>
-                  </datalist>
-                </div>
-                <div>
-                  <label class="text-xs font-semibold text-slate-600 block mb-1">Sucursal Correo Argentino más cercana</label>
-                  <input type="text" id="sa-branch" placeholder="Nombre y/o dirección de sucursal" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl">
-                </div>
-              </div>
+
               <div id="sa-phone-wrap" class="hidden">
                 <label class="text-xs font-semibold text-slate-600 block mb-1">Últimos 4 números de tu WhatsApp (seguridad anti-fraude) *</label>
                 <input type="text" id="sa-phone-last4" maxlength="4" inputmode="numeric" placeholder="Ej: 4521" class="w-full px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl font-mono font-bold tracking-widest">
               </div>
               <button type="submit" class="w-full py-3 st-grad text-white font-extrabold rounded-2xl text-sm shadow">
-                Guardar Dirección Actualizada ✅
+                Confirmar Sucursal / Dirección y Cotizar Envío ✅
               </button>
             </form>
           </section>
@@ -779,6 +813,84 @@
       }
     }
 
+    let _trackDeliveryMode = 'delivery';
+    let _trackAgenciesCache = [];
+
+    function setTrackDeliveryMode(mode) {
+      _trackDeliveryMode = ['branch', 'delivery', 'pickup'].includes(mode) ? mode : 'delivery';
+      ['branch', 'delivery', 'pickup'].forEach(m => {
+        const b = document.getElementById(`sa-mode-${m}`);
+        if (!b) return;
+        const active = m === _trackDeliveryMode;
+        b.className = active
+          ? 'py-2 px-2 rounded-xl border-2 border-purple-500 bg-purple-50 text-purple-900 font-extrabold text-[11px] transition-all'
+          : 'py-2 px-2 rounded-xl border-2 border-slate-200 bg-slate-50 text-slate-700 font-extrabold text-[11px] transition-all';
+      });
+      document.getElementById('sa-shipping-fields')?.classList.toggle('hidden', _trackDeliveryMode === 'pickup');
+      document.getElementById('sa-branch-official-wrap')?.classList.toggle('hidden', _trackDeliveryMode !== 'branch');
+      document.getElementById('sa-street-wrap')?.classList.toggle('hidden', _trackDeliveryMode === 'branch');
+      if (_trackDeliveryMode === 'branch') loadTrackCorreoBranches();
+    }
+
+    async function loadTrackCorreoBranches() {
+      const prov = (document.getElementById('sa-prov')?.value || '').trim();
+      const sel = document.getElementById('sa-branch-select');
+      if (!sel) return;
+      if (!prov) {
+        sel.innerHTML = '<option value="">Elegí primero tu Provincia arriba...</option>';
+        return;
+      }
+      sel.innerHTML = '<option value="">Buscando sucursales oficiales de Correo Argentino...</option>';
+      try {
+        const resp = await fetch(`/api/public/correo-argentino/agencies?province=${encodeURIComponent(prov)}`);
+        const data = await resp.json();
+        const list = Array.isArray(data.agencies) ? data.agencies : [];
+        _trackAgenciesCache = list;
+        if (!list.length) {
+          sel.innerHTML = '<option value="">No se encontraron sucursales — escribila abajo</option>';
+          return;
+        }
+        sel.innerHTML = '<option value="">-- Elegí tu Sucursal Oficial --</option>' + list.map((a, idx) => {
+          const lbl = `${a.name || a.locality || 'Sucursal'}${a.address ? ' · ' + a.address : ''}${a.postal_code ? ' (CP ' + a.postal_code + ')' : ''}`;
+          return `<option value="${idx}">${esc(lbl)}</option>`;
+        }).join('');
+      } catch (e) {
+        sel.innerHTML = '<option value="">Error consultando — escribí tu sucursal abajo</option>';
+      }
+    }
+
+    function onTrackBranchSelected() {
+      const sel = document.getElementById('sa-branch-select');
+      const idx = Number(sel?.value);
+      if (!Number.isInteger(idx) || idx < 0 || !_trackAgenciesCache[idx]) return;
+      const a = _trackAgenciesCache[idx];
+      const fullName = `${a.name || a.locality || ''}${a.address ? ' - ' + a.address : ''}`.trim();
+      if (document.getElementById('sa-branch')) document.getElementById('sa-branch').value = fullName;
+      if (a.postal_code && document.getElementById('sa-cp')) document.getElementById('sa-cp').value = a.postal_code;
+      if (a.locality && document.getElementById('sa-city')) document.getElementById('sa-city').value = a.locality;
+    }
+
+    async function payShippingWithMercadoPago() {
+      if (!activeTrackingCode) return;
+      const btn = document.getElementById('btn-pay-shipping-mp');
+      const prev = btn ? btn.innerText : '';
+      if (btn) { btn.disabled = true; btn.innerText = 'Generando link de pago de envío... ⏳'; }
+      try {
+        const resp = await fetch(`/api/public/track/${encodeURIComponent(activeTrackingCode)}/create-shipping-payment-link`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        });
+        const data = await resp.json();
+        const safeNew = safeUrl(data.payment_link);
+        if (!resp.ok || !safeNew) throw new Error(data.error || 'No se pudo generar el link de pago de envío');
+        window.location.assign(safeNew);
+      } catch (err) {
+        showToast(err.message);
+        if (btn) { btn.disabled = false; btn.innerText = prev; }
+      }
+    }
+
     function toggleAddressForm() {
       document.getElementById('self-address-form').classList.toggle('hidden');
     }
@@ -805,14 +917,16 @@
             customer_province: prov,
             branch_name: branch,
             phone_last4,
-            delivery_method: branch ? 'branch' : 'delivery'
+            delivery_method: _trackDeliveryMode
           })
         });
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || 'No se pudo actualizar');
         document.getElementById('self-address-form').classList.add('hidden');
         await loadOrder();
-        showToast('¡Dirección y Código Postal actualizados! ✅');
+        showToast(data.shipping_payment_status === 'pending'
+          ? '✅ Sucursal guardada. Aboná el envío arriba para habilitar el despacho 🚚'
+          : '¡Datos de envío y sucursal confirmados! ✅');
       } catch (err) {
         showToast(err.message);
       }
@@ -1128,12 +1242,40 @@
           </div>
         `).join('');
 
+        // Dispatch Gate & Separate Shipping Payment Banner (v18)
+        const gate = o.dispatch_gate || null;
+        const gateEl = document.getElementById('dispatch-gate-banner');
+        if (gateEl && gate && o.dispatch_status !== 'cancelled' && o.dispatch_status !== 'delivered') {
+          gateEl.classList.remove('hidden');
+          if (gate.ready) {
+            gateEl.className = 'rounded-3xl p-4 sm:p-5 border-2 border-emerald-200 bg-emerald-50 text-emerald-900 shadow-sm space-y-1 no-print';
+            gateEl.innerHTML = `<div class="text-xs sm:text-sm font-black">🟢 Despacho 100% Certificado y Habilitado</div><p class="text-xs text-emerald-800">Tu pago, envío y datos oficiales de entrega están verificados. Tu paquete ya está habilitado para preparación prioritaria.</p>`;
+          } else {
+            const reasons = (gate.missing_reasons || []).map(r => `<li>• ${esc(r)}</li>`).join('');
+            gateEl.className = 'rounded-3xl p-4 sm:p-5 border-2 border-amber-200 bg-amber-50 text-amber-950 shadow-sm space-y-1.5 no-print';
+            gateEl.innerHTML = `<div class="text-xs sm:text-sm font-black">🔒 Faltan pasos para habilitar tu despacho</div><ul class="text-xs font-semibold space-y-0.5">${reasons}</ul>`;
+          }
+        } else if (gateEl) {
+          gateEl.classList.add('hidden');
+        }
+
+        const shipPayCard = document.getElementById('shipping-pay-card');
+        if (shipPayCard) {
+          const needsShipPay = o.shipping_payment_status === 'pending' && Number(o.shipping_cost || 0) > 0 && o.dispatch_status !== 'cancelled';
+          shipPayCard.classList.toggle('hidden', !needsShipPay);
+          if (needsShipPay) {
+            const pill = document.getElementById('shipping-pay-amount-pill');
+            if (pill) pill.innerText = fmt(o.shipping_cost);
+          }
+        }
+
         // Address Self-Service
         const saCard = document.getElementById('self-address-card');
         const caRefBtn = document.getElementById('btn-refresh-carrier');
         if (caRefBtn) caRefBtn.classList.toggle('hidden', !(o.shipping_tracking && s.ca_connected));
         if (o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing' || o.dispatch_status === 'packed') {
           saCard.classList.remove('hidden');
+          setTrackDeliveryMode(o.delivery_method || 'delivery');
           const caVal = o.ca_validation || { ok: true, missing: [] };
           const missingAddr = (!caVal.ok && o.delivery_method !== 'pickup') || !o.customer_address || (!o.customer_postal_code && o.delivery_method !== 'pickup');
           const missBanner = document.getElementById('sa-missing-banner');

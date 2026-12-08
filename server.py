@@ -1034,6 +1034,12 @@ def init_db():
         "ALTER TABLE orders ADD COLUMN pack_checked_count INTEGER DEFAULT 0",
         "ALTER TABLE orders ADD COLUMN pack_total_count INTEGER DEFAULT 0",
         "ALTER TABLE orders ADD COLUMN branch_arrived_at TEXT DEFAULT ''",
+        "ALTER TABLE orders ADD COLUMN shipping_payment_status TEXT DEFAULT 'included'",
+        "ALTER TABLE orders ADD COLUMN shipping_mp_payment_link TEXT DEFAULT ''",
+        "ALTER TABLE orders ADD COLUMN shipping_mp_payment_id TEXT DEFAULT ''",
+        "ALTER TABLE orders ADD COLUMN dispatch_gate_override INTEGER DEFAULT 0",
+        "ALTER TABLE store_profiles ADD COLUMN mp_fee_pct REAL DEFAULT 0",
+        "ALTER TABLE products ADD COLUMN bundle_items_json TEXT DEFAULT '[]'",
     ]
     for alter_sql in migrations:
         try:
@@ -2812,7 +2818,56 @@ def slim_order_for_client(o_dict: dict, conn=None) -> dict:
         vtag = hashlib.sha1(tp.encode('ascii', errors='ignore')).hexdigest()[:10]
         sig = sign_order_proof_sig(oid, uid, conn)
         out['transfer_proof_url'] = f"/api/media/order-proof/{oid}?sig={sig}&v={vtag}"
+    out['dispatch_gate'] = compute_dispatch_gate(out)
     return out
+
+
+def compute_dispatch_gate(order_dict: dict) -> dict:
+    d_method = str(order_dict.get('delivery_method') or 'delivery').strip().lower()
+    p_status = str(order_dict.get('payment_status') or 'pending').strip().lower()
+    ship_cost = float(order_dict.get('shipping_cost') or 0)
+    ship_pay_st = str(order_dict.get('shipping_payment_status') or 'included').strip().lower()
+    override = bool(order_dict.get('dispatch_gate_override'))
+
+    products_paid = (p_status == 'paid')
+    if d_method == 'pickup' or ship_cost <= 0:
+        shipping_paid = True
+    elif ship_pay_st == 'pending':
+        shipping_paid = False
+    elif ship_pay_st == 'paid':
+        shipping_paid = True
+    else:
+        # 'included': paid together with main order total
+        shipping_paid = products_paid
+
+    if d_method == 'pickup':
+        correo_ok = True
+        ca_missing = []
+    else:
+        ca_v = validate_correo_argentino_7(order_dict)
+        ca_missing = list(ca_v.get('missing') or [])
+        if d_method == 'branch' and not str(order_dict.get('branch_name') or '').strip():
+            if 'Sucursal Correo' not in ca_missing:
+                ca_missing.append('Sucursal Correo')
+        correo_ok = (len(ca_missing) == 0)
+
+    missing_reasons = []
+    if not products_paid:
+        missing_reasons.append('Falta abonar el pedido')
+    if not shipping_paid:
+        missing_reasons.append(f"Falta abonar envío (${ship_cost:,.0f})")
+    if not correo_ok:
+        missing_reasons.append(f"Faltan datos Correo: {', '.join(ca_missing[:3])}")
+
+    ready = override or (products_paid and shipping_paid and correo_ok)
+    return {
+        'ready': ready,
+        'override': override,
+        'products_paid': products_paid,
+        'shipping_paid': shipping_paid,
+        'correo_ok': correo_ok,
+        'missing_reasons': missing_reasons,
+    }
 
 
 class PayloadTooLargeError(Exception):
@@ -3559,20 +3614,36 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
                 profile_full = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (order['user_id'],)).fetchone()
 
-                # Verificación automática instantánea al volver el cliente desde Mercado Pago
-                if ret_payment_id and ret_payment_id != 'null' and order['payment_status'] != 'paid' and profile_full:
+                # Verificación automática instantánea al volver el cliente desde Mercado Pago (pedido o envío independiente)
+                if ret_payment_id and ret_payment_id != 'null' and profile_full:
                     mp_tok = decrypt_secret(profile_full['mp_access_token'], conn)
                     if mp_tok:
                         try:
                             c_mp, pdata = mp_api_request('GET', f'/v1/payments/{ret_payment_id}', mp_tok)
-                            if c_mp == 200 and is_valid_order_mp_payment(conn, order, pdata, ret_payment_id):
-                                new_tl = append_timeline_event(order['timeline_json'], 'paid', 'Pago confirmado automáticamente por Mercado Pago', f"Operación #{ret_payment_id}")
-                                conn.execute(
-                                    "UPDATE orders SET payment_status = 'paid', mp_payment_id = ?, timeline_json = ? WHERE id = ?",
-                                    (str(ret_payment_id), new_tl, order['id'])
-                                )
-                                conn.commit()
-                                order = conn.execute('SELECT * FROM orders WHERE id = ?', (order['id'],)).fetchone()
+                            if c_mp == 200 and pdata.get('status') == 'approved':
+                                ext_ref = str(pdata.get('external_reference') or '')
+                                if ext_ref == f"ship_{order['id']}" and (order['shipping_payment_status'] if 'shipping_payment_status' in order.keys() else 'included') == 'pending':
+                                    ship_needed = float(order['shipping_cost'] or 0)
+                                    paid_amt = float(pdata.get('transaction_amount') or 0)
+                                    if paid_amt + 1.0 >= ship_needed:
+                                        new_tl = append_timeline_event(order['timeline_json'], 'shipping_paid', 'Envío abonado y verificado por Mercado Pago', f"Operación #{ret_payment_id} · Despacho habilitado")
+                                        conn.execute(
+                                            "UPDATE orders SET shipping_payment_status = 'paid', shipping_mp_payment_id = ?, timeline_json = ? WHERE id = ?",
+                                            (str(ret_payment_id), new_tl, order['id'])
+                                        )
+                                        conn.commit()
+                                        notify_order_realtime(order['tracking_code'])
+                                        send_web_push_async(user_id=order['user_id'], title=f"🟢 ¡Envío Abonado! {order['folio_number']}", body=f"{order['customer_name']} abonó el envío. Despacho habilitado.", url='/index.html', tag=f"vf-ship-{order['id']}")
+                                        order = conn.execute('SELECT * FROM orders WHERE id = ?', (order['id'],)).fetchone()
+                                elif order['payment_status'] != 'paid' and is_valid_order_mp_payment(conn, order, pdata, ret_payment_id):
+                                    new_tl = append_timeline_event(order['timeline_json'], 'paid', 'Pago confirmado automáticamente por Mercado Pago', f"Operación #{ret_payment_id}")
+                                    conn.execute(
+                                        "UPDATE orders SET payment_status = 'paid', mp_payment_id = ?, timeline_json = ? WHERE id = ?",
+                                        (str(ret_payment_id), new_tl, order['id'])
+                                    )
+                                    conn.commit()
+                                    notify_order_realtime(order['tracking_code'])
+                                    order = conn.execute('SELECT * FROM orders WHERE id = ?', (order['id'],)).fetchone()
                         except Exception:
                             pass
 
@@ -3615,6 +3686,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'discount_amount': order['discount_amount'],
                         'discount_label': order['discount_label'],
                         'shipping_cost': order['shipping_cost'] or 0,
+                        'shipping_payment_status': (order['shipping_payment_status'] or 'included') if 'shipping_payment_status' in order.keys() else 'included',
+                        'shipping_mp_payment_link': (order['shipping_mp_payment_link'] or '') if 'shipping_mp_payment_link' in order.keys() else '',
+                        'shipping_mp_payment_id': (order['shipping_mp_payment_id'] or '') if 'shipping_mp_payment_id' in order.keys() else '',
+                        'dispatch_gate': compute_dispatch_gate(dict(order)),
                         'tax_amount': order['tax_amount'] or 0,
                         'total': order['total'],
                         'payment_status': order['payment_status'],
@@ -4674,7 +4749,22 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     code, pdata = mp_api_request('GET', f'/v1/payments/{payment_id}', mp_token)
                     if code == 200 and pdata.get('status') == 'approved':
                         ref = str(pdata.get('external_reference') or '')
-                        if ref.startswith('order_'):
+                        if ref.startswith('ship_'):
+                            oid = ref[5:]
+                            ord_row = conn.execute('SELECT id, tracking_code, folio_number, customer_name, shipping_cost, shipping_payment_status, timeline_json FROM orders WHERE id = ? AND user_id = ?', (oid, owner_id)).fetchone()
+                            if ord_row and (ord_row['shipping_payment_status'] or 'included') == 'pending':
+                                paid_amt = float(pdata.get('transaction_amount') or 0)
+                                if paid_amt + 1.0 >= float(ord_row['shipping_cost'] or 0):
+                                    new_tl = append_timeline_event(ord_row['timeline_json'], 'shipping_paid', 'Envío acreditado automáticamente por Mercado Pago', f"Operación #{payment_id} · Despacho habilitado")
+                                    conn.execute(
+                                        "UPDATE orders SET shipping_payment_status = 'paid', shipping_mp_payment_id = ?, timeline_json = ? WHERE id = ?",
+                                        (str(payment_id), new_tl, oid)
+                                    )
+                                    conn.commit()
+                                    notify_order_realtime(ord_row['tracking_code'])
+                                    send_web_push_async(user_id=owner_id, title=f"🟢 ¡Envío acreditado! {ord_row['folio_number']}", body=f"{ord_row['customer_name']} abonó el envío. Pedido habilitado para despachar.", url='/index.html', tag=f"vf-ship-{oid}")
+                                    send_web_push_async(tracking_code=ord_row['tracking_code'], title='🟢 ¡Envío confirmado!', body='Tu envío fue acreditado y tu pedido quedó habilitado para despacho.', url=f"/seguimiento.html?code={ord_row['tracking_code']}", tag=f"vf-ship-{ord_row['tracking_code']}")
+                        elif ref.startswith('order_'):
                             oid = ref[6:]
                             ord_row = conn.execute('SELECT id, tracking_code, total, payment_status, timeline_json FROM orders WHERE id = ? AND user_id = ?', (oid, owner_id)).fetchone()
                             if ord_row and ord_row['payment_status'] != 'paid' and is_valid_order_mp_payment(conn, ord_row, pdata, payment_id):
@@ -5822,24 +5912,72 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 if del_mode == 'delivery' and (not caddr or not ccp):
                     self.send_json(400, {'error': 'Completa calle/altura y Código Postal para el envío.'})
                     return
+                if del_mode == 'branch' and not branch:
+                    self.send_json(400, {'error': 'Elegí la sucursal oficial de Correo Argentino donde vas a retirar.'})
+                    return
 
                 full_display_addr = ', '.join(x for x in [caddr, ccity, cprov, f"CP {ccp}" if ccp else ''] if x) or order['customer_address']
                 if del_mode == 'branch' and branch:
                     full_display_addr = f"Sucursal Correo: {branch}" + (f" (CP {ccp} - {cprov})" if ccp or cprov else '')
+                elif del_mode == 'pickup':
+                    full_display_addr = 'Retiro en Local / Punto de Entrega'
 
-                new_tl = append_timeline_event(order['timeline_json'], 'address_updated', 'Datos de envío Correo Argentino confirmados por el cliente', full_display_addr)
+                # Recotización automática de envío Correo Argentino si cambia modalidad / CP / sucursal
+                prof_addr = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (order['user_id'],)).fetchone()
+                old_ship = float(order['shipping_cost'] or 0)
+                net_merch_o = max(0.0, float(order['subtotal'] or 0) - float(order['discount_amount'] or 0))
+                new_ship = old_ship
+                if prof_addr and body.get('recalc_shipping', True) is not False:
+                    if del_mode == 'pickup':
+                        new_ship = 0.0
+                    elif cprov or ccp:
+                        # Respect free shipping coupon if already applied
+                        if 'envío gratis' in str(order['discount_label'] or '').lower():
+                            new_ship = 0.0
+                        else:
+                            q_s = quote_correo_argentino_shipping(prof_addr, conn, del_mode, cprov, ccp, net_merch_o, 20)
+                            new_ship = float(q_s.get('cost') or 0)
+
+                old_ship_pay_st = (order['shipping_payment_status'] or 'included') if 'shipping_payment_status' in order.keys() else 'included'
+                new_ship_pay_st = old_ship_pay_st
+                new_total = round(net_merch_o + new_ship + float(order['tax_amount'] or 0), 2)
+                clear_main_mp = False
+                clear_ship_mp = False
+
+                if order['payment_status'] == 'paid':
+                    if new_ship > old_ship + 0.5 and old_ship_pay_st != 'paid':
+                        new_ship_pay_st = 'pending'
+                        clear_ship_mp = True
+                    elif new_ship <= 0:
+                        new_ship_pay_st = 'included'
+                else:
+                    if abs(new_ship - old_ship) > 0.5:
+                        clear_main_mp = True
+                    new_ship_pay_st = 'included'
+
+                ev_detail = full_display_addr + (f" · Envío: ${new_ship:,.0f}" if new_ship > 0 else " · Sin costo de envío")
+                new_tl = append_timeline_event(order['timeline_json'], 'address_updated', 'Datos de envío / sucursal confirmados por el cliente', ev_detail)
                 conn.execute(
                     '''UPDATE orders
                        SET customer_name = ?, customer_email = ?, customer_address = ?, customer_postal_code = ?, customer_city = ?,
                            customer_province = ?, branch_name = ?, customer_phone = ?,
-                           delivery_method = ?, timeline_json = ?
+                           delivery_method = ?, shipping_cost = ?, total = ?, shipping_payment_status = ?,
+                           mp_payment_link = CASE WHEN ? = 1 THEN '' ELSE mp_payment_link END,
+                           shipping_mp_payment_link = CASE WHEN ? = 1 THEN '' ELSE shipping_mp_payment_link END,
+                           timeline_json = ?
                        WHERE id = ?''',
-                    (cname_upd, cemail_upd, full_display_addr, ccp, ccity, cprov, branch, cphone, del_mode, new_tl, order['id'])
+                    (cname_upd, cemail_upd, full_display_addr, ccp, ccity, cprov, branch, cphone, del_mode, new_ship, new_total, new_ship_pay_st, 1 if clear_main_mp else 0, 1 if clear_ship_mp else 0, new_tl, order['id'])
                 )
                 upsert_customer_record(conn, order['user_id'], cname_upd, cphone, full_display_addr, order['customer_handle'], ccp, ccity, cprov, inc_order=False)
                 conn.commit()
                 notify_order_realtime(tcode)
-                self.send_json(200, {'ok': True, 'customer_address': full_display_addr})
+                self.send_json(200, {
+                    'ok': True,
+                    'customer_address': full_display_addr,
+                    'shipping_cost': new_ship,
+                    'total': new_total,
+                    'shipping_payment_status': new_ship_pay_st
+                })
             finally:
                 conn.close()
             return
@@ -5961,6 +6099,98 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(200, {'payment_link': link})
                 except Exception:
                     self.send_json(502, {'error': 'No se pudo conectar con Mercado Pago en este momento. Verifica el Access Token configurado en la tienda.'})
+            finally:
+                conn.close()
+            return
+
+        # Generación de link de pago independiente para el ENVÍO (previo a habilitar despacho)
+        if path.startswith('/api/public/track/') and path.endswith('/create-shipping-payment-link'):
+            if not SHIELD.check_rate('track_mp_link', ip, limit=8, window_sec=60):
+                self.send_json(429, {'error': 'Demasiadas solicitudes. Aguarda unos segundos.'})
+                return
+            tcode = re.sub(r'[^A-Z0-9\-]', '', path.split('/')[4].strip().upper())[:24]
+            conn = get_db()
+            try:
+                order = conn.execute('SELECT * FROM orders WHERE tracking_code = ?', (tcode,)).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                ship_st = (order['shipping_payment_status'] or 'included') if 'shipping_payment_status' in order.keys() else 'included'
+                ship_amt = float(order['shipping_cost'] or 0)
+                if ship_st != 'pending' or ship_amt <= 0:
+                    self.send_json(400, {'error': 'Este pedido no tiene un envío pendiente de pago separado.'})
+                    return
+                existing_slink = (order['shipping_mp_payment_link'] or '') if 'shipping_mp_payment_link' in order.keys() else ''
+                if existing_slink:
+                    self.send_json(200, {'payment_link': existing_slink})
+                    return
+                profile = conn.execute('SELECT * FROM store_profiles WHERE user_id = ?', (order['user_id'],)).fetchone()
+                mp_token = decrypt_secret(profile['mp_access_token'], conn) if profile else ''
+                ext_link_cfg = (profile['external_pay_link'] or '').strip() if profile else ''
+                if not mp_token and not ext_link_cfg:
+                    self.send_json(400, {'error': 'La tienda aún no tiene Mercado Pago vinculado para cobro de envío.'})
+                    return
+                if not mp_token:
+                    self.send_json(200, {'payment_link': ext_link_cfg})
+                    return
+                base_url = self.get_base_url(conn)
+                pref_payload = {
+                    "items": [{
+                        "id": f"SHIP-{order['tracking_code']}",
+                        "title": f"Envío Correo Argentino - Pedido {order['folio_number']} ({profile['name']})",
+                        "quantity": 1,
+                        "currency_id": resolve_mp_currency(profile),
+                        "unit_price": ship_amt
+                    }],
+                    "external_reference": f"ship_{order['id']}",
+                    "back_urls": {
+                        "success": f"{base_url}/seguimiento.html?code={order['tracking_code']}&ship_pay=1",
+                        "failure": f"{base_url}/seguimiento.html?code={order['tracking_code']}",
+                        "pending": f"{base_url}/seguimiento.html?code={order['tracking_code']}"
+                    },
+                    "auto_return": "approved"
+                }
+                if base_url.startswith('https://'):
+                    pref_payload["notification_url"] = f"{base_url}/api/webhooks/mp-order/{order['user_id']}"
+                try:
+                    _, pref = mp_api_request('POST', '/checkout/preferences', mp_token, pref_payload)
+                    link = pref.get('init_point') or pref.get('sandbox_init_point') or ''
+                    if not link:
+                        self.send_json(502, {'error': 'Mercado Pago no devolvió un enlace válido para el envío.'})
+                        return
+                    conn.execute('UPDATE orders SET shipping_mp_payment_link = ? WHERE id = ?', (link, order['id']))
+                    conn.commit()
+                    self.send_json(200, {'payment_link': link})
+                except Exception:
+                    self.send_json(502, {'error': 'No se pudo conectar con Mercado Pago para cobrar el envío.'})
+            finally:
+                conn.close()
+            return
+
+        # Dueño: confirmar pago de envío separado o habilitar/bloquear Dispatch Gate manualmente
+        if path.startswith('/api/orders/') and path.endswith('/confirm-shipping-payment'):
+            oid = path.split('/')[3]
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn, owner_only=True)
+                if not user:
+                    return
+                order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (oid, user['id'])).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                action = str(body.get('action') or 'mark_shipping_paid').strip().lower()
+                if action == 'toggle_override':
+                    new_ov = 0 if int(order['dispatch_gate_override'] or 0) else 1
+                    new_tl = append_timeline_event(order['timeline_json'], 'gate_override', 'Candado de despacho ajustado por el titular', 'Habilitado manualmente' if new_ov else 'Candado automático reactivado')
+                    conn.execute('UPDATE orders SET dispatch_gate_override = ?, timeline_json = ? WHERE id = ?', (new_ov, new_tl, oid))
+                else:
+                    new_tl = append_timeline_event(order['timeline_json'], 'shipping_paid', 'Pago de envío confirmado por la tienda', 'Despacho habilitado')
+                    conn.execute("UPDATE orders SET shipping_payment_status = 'paid', timeline_json = ? WHERE id = ?", (new_tl, oid))
+                conn.commit()
+                updated = conn.execute('SELECT * FROM orders WHERE id = ?', (oid,)).fetchone()
+                notify_order_realtime(updated['tracking_code'])
+                self.send_json(200, {'ok': True, 'order': slim_order_for_client(dict(updated), conn)})
             finally:
                 conn.close()
             return
