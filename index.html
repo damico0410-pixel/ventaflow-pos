@@ -94,6 +94,51 @@
     details.vf-section[open] .vf-chevron {
       transform: rotate(180deg);
     }
+    /* ================= v19 INTRO ANIMATIONS & FRAMING POLISH ================= */
+    html, body {
+      overflow-x: hidden;
+      max-width: 100vw;
+    }
+    @keyframes vfFloatOrb {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(18px, -16px) scale(1.08); }
+    }
+    @keyframes vfFadeUp {
+      from { opacity: 0; transform: translateY(14px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes vfProgressFill {
+      from { width: 0%; }
+      to { width: 100%; }
+    }
+    .vf-orb-a { animation: vfFloatOrb 6s ease-in-out infinite; }
+    .vf-orb-b { animation: vfFloatOrb 8s ease-in-out infinite reverse; }
+    .vf-fade-up { animation: vfFadeUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .vf-fade-up-d1 { animation: vfFadeUp 0.55s 0.12s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .vf-fade-up-d2 { animation: vfFadeUp 0.55s 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .vf-intro-bar { animation: vfProgressFill 1.45s cubic-bezier(0.4, 0, 0.2, 1) forwards; }
+    #vf-intro-splash {
+      transition: opacity 0.45s ease, transform 0.45s ease;
+    }
+    #vf-intro-splash.vf-intro-hide {
+      opacity: 0;
+      transform: scale(1.03);
+      pointer-events: none;
+    }
+    #v18-kpi-strip button {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 62px;
+    }
+    #desktop-nav button {
+      white-space: nowrap;
+      line-height: 1.15;
+    }
+    nav button span {
+      line-height: 1.1;
+      white-space: nowrap;
+    }
     @media print {
       @page { margin: 4mm; size: auto; }
       body {
@@ -109,7 +154,7 @@
       #modal-forgot-password, #modal-staff-login, #modal-variant-picker,
       #modal-guide, #modal-onboarding-tour, #modal-transfer-proof,
       #modal-rapid-tracking, #modal-merge-orders, #modal-bulk-price,
-      #modal-coupons, #modal-pack-verify, .no-print {
+      #modal-coupons, #modal-pack-verify, #vf-intro-splash, #modal-v19-guide, .no-print {
         display: none !important;
       }
       #modal-receipt {
@@ -140,6 +185,61 @@
 </head>
 <body class="antialiased flex flex-col items-center min-h-screen bg-[#F8FAFC] text-slate-950">
 
+  <!-- ================= INTRO ANIMADA PROFESIONAL (v19) ================= -->
+  <div id="vf-intro-splash" class="fixed inset-0 z-[120] bg-gradient-to-br from-slate-950 via-[#1b1038] to-purple-950 text-white flex flex-col items-center justify-center p-6 overflow-hidden no-print">
+    <div class="vf-orb-a pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-fuchsia-600/25 blur-3xl"></div>
+    <div class="vf-orb-b pointer-events-none absolute -bottom-24 -right-24 w-80 h-80 rounded-full bg-violet-500/25 blur-3xl"></div>
+    <div class="relative z-10 flex flex-col items-center text-center max-w-sm w-full space-y-5">
+      <div class="vf-fade-up w-20 h-20 rounded-[26px] bg-gradient-to-br from-violet-500 via-fuchsia-500 to-purple-700 p-[2px] shadow-2xl shadow-fuchsia-500/30">
+        <div class="w-full h-full rounded-[24px] bg-slate-950/90 flex items-center justify-center">
+          <i data-lucide="shopping-bag" class="w-10 h-10 text-fuchsia-300"></i>
+        </div>
+      </div>
+      <div class="vf-fade-up-d1 space-y-1.5">
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[10px] font-bold uppercase tracking-widest text-purple-200">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>VentaFlow POS · Edición Pro</span>
+        </span>
+        <h1 class="text-3xl sm:text-4xl font-black tracking-tight bg-gradient-to-r from-white via-purple-100 to-fuchsia-200 bg-clip-text text-transparent">
+          VentaFlow POS
+        </h1>
+        <p class="text-xs sm:text-sm text-purple-200/85 font-medium leading-relaxed">
+          Tienda Online · Cobros Verificados · Despacho Blindado
+        </p>
+      </div>
+      <div class="vf-fade-up-d2 w-full max-w-[220px] space-y-2.5 pt-1">
+        <div class="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
+          <div class="vf-intro-bar h-full rounded-full bg-gradient-to-r from-violet-400 via-fuchsia-400 to-emerald-400"></div>
+        </div>
+        <button type="button" onclick="dismissIntroSplash()" class="text-[11px] font-bold text-purple-200/80 hover:text-white transition-colors">
+          Saltar introducción →
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: GUÍA RÁPIDA INTERACTIVA (4 PASOS) (v19) -->
+  <div id="modal-v19-guide" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 hidden no-print" style="z-index: 9500;">
+    <div class="bg-white w-full max-w-md rounded-[30px] p-6 shadow-2xl border border-purple-100 space-y-4 text-xs">
+      <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-8 h-8 rounded-xl bg-purple-100 text-purple-700 flex items-center justify-center text-base shrink-0">📖</span>
+          <div class="min-w-0">
+            <h3 class="font-black text-sm text-slate-900 leading-tight truncate">Guía Rápida VentaFlow POS</h3>
+            <p id="v19-guide-step-counter" class="text-[10px] font-bold text-purple-600">Paso 1 de 4</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeV19QuickGuide()" class="text-slate-400 hover:text-slate-700 p-1 rounded-full shrink-0"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div id="v19-guide-content" class="space-y-3 min-h-[175px]"></div>
+      <div class="flex items-center justify-center gap-1.5" id="v19-guide-dots"></div>
+      <div class="grid grid-cols-2 gap-2 pt-1">
+        <button type="button" id="v19-guide-prev" onclick="stepV19Guide(-1)" class="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs">← Anterior</button>
+        <button type="button" id="v19-guide-next" onclick="stepV19Guide(1)" class="py-2.5 px-3 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white font-extrabold text-xs shadow">Siguiente →</button>
+      </div>
+    </div>
+  </div>
+
   <!-- QUICK FEEDBACK TOAST -->
   <div id="quick-action-toast" class="fixed bottom-20 md:bottom-6 left-1/2 -translate-x-1/2 z-[75] px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-extrabold shadow-2xl flex items-center gap-2 pointer-events-none transition-all duration-300 opacity-0 translate-y-6 no-print">
     <span id="quick-toast-icon">✅</span>
@@ -163,58 +263,81 @@
     </div>
   </div>
 
-  <!-- ================= AUTH SCREEN (CORPORATE 2-COLUMN LANDING + LOGIN / REGISTER) ================= -->
+  <!-- ================= AUTH SCREEN (CORPORATE 2-COLUMN LANDING + GOOGLE / EMAIL VERIFIED AUTH) ================= -->
   <div id="auth-screen" class="w-full max-w-5xl mx-auto min-h-screen flex items-center justify-center p-4 py-8 hidden">
     <div class="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
       <!-- Left Column: Executive Brand Panel -->
-      <div class="lg:col-span-6 bg-slate-950 rounded-3xl p-7 sm:p-9 text-white shadow-2xl border border-slate-800 flex flex-col justify-between space-y-6">
-        <div class="space-y-4">
+      <div class="lg:col-span-6 relative overflow-hidden bg-gradient-to-br from-slate-950 via-[#1a1036] to-slate-950 rounded-3xl p-7 sm:p-9 text-white shadow-2xl border border-purple-500/20 flex flex-col justify-between space-y-6">
+        <div class="vf-orb-a pointer-events-none absolute -top-20 -right-16 w-56 h-56 rounded-full bg-fuchsia-600/20 blur-3xl"></div>
+        <div class="relative z-10 space-y-4">
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <span class="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider bg-white/10 border border-white/15 px-3 py-1 rounded-full text-slate-200">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
               <span>Plataforma SaaS Todo en Uno</span>
             </span>
-            <span class="text-[11px] font-bold bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 px-3 py-1 rounded-full">3 Días Gratis</span>
+            <span class="text-[11px] font-bold bg-emerald-500/20 border border-emerald-400/30 text-emerald-200 px-3 py-1 rounded-full">🎁 3 Días Gratis</span>
           </div>
           <div class="flex items-center gap-3.5 pt-1">
-            <div class="w-12 h-12 rounded-2xl bg-violet-600 text-white flex items-center justify-center shrink-0 shadow-lg">
-              <i data-lucide="shopping-bag" class="w-6 h-6"></i>
+            <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-violet-500 to-fuchsia-600 text-white flex items-center justify-center shrink-0 shadow-lg shadow-violet-600/30">
+              <i data-lucide="shopping-bag" class="w-7 h-7"></i>
             </div>
             <div class="min-w-0">
-              <h1 class="font-extrabold text-2xl leading-tight tracking-tight text-white">VentaFlow POS</h1>
-              <p class="text-xs sm:text-sm text-slate-300 leading-snug mt-0.5">Gestión de pedidos, tienda online con carrito, etiquetas 58mm y cobros Mercado Pago.</p>
+              <h1 class="font-black text-2xl sm:text-3xl leading-tight tracking-tight text-white">VentaFlow POS</h1>
+              <p class="text-xs sm:text-sm text-purple-100/85 leading-snug mt-0.5">Tienda online, cobros verificados con Mercado Pago, Correo Argentino y despacho blindado.</p>
             </div>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-medium text-slate-200">
-          <div class="bg-white/5 border border-white/10 rounded-2xl p-3 flex items-center gap-2.5">
-            <i data-lucide="store" class="w-4 h-4 text-violet-400 shrink-0"></i>
-            <span class="truncate">Tienda Online Propia</span>
+        <div class="relative z-10 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs font-medium text-slate-100">
+          <div class="bg-white/[0.06] border border-white/10 rounded-2xl p-3 flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-xl bg-violet-500/20 text-violet-300 flex items-center justify-center shrink-0">🛍️</span>
+            <div class="min-w-0"><div class="font-bold leading-tight truncate">Tienda &amp; Mayorista</div><div class="text-[10px] text-slate-400 truncate">Catálogo, tonos y 2x1</div></div>
           </div>
-          <div class="bg-white/5 border border-white/10 rounded-2xl p-3 flex items-center gap-2.5">
-            <i data-lucide="printer" class="w-4 h-4 text-violet-400 shrink-0"></i>
-            <span class="truncate">Boletas &amp; Sticker 58mm</span>
+          <div class="bg-white/[0.06] border border-white/10 rounded-2xl p-3 flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-xl bg-sky-500/20 text-sky-300 flex items-center justify-center shrink-0">🚚</span>
+            <div class="min-w-0"><div class="font-bold leading-tight truncate">Despacho Blindado</div><div class="text-[10px] text-slate-400 truncate">Sucursales Correo + 58mm</div></div>
           </div>
-          <div class="bg-white/5 border border-white/10 rounded-2xl p-3 flex items-center gap-2.5">
-            <i data-lucide="credit-card" class="w-4 h-4 text-emerald-400 shrink-0"></i>
-            <span class="truncate">Cobros Mercado Pago</span>
+          <div class="bg-white/[0.06] border border-white/10 rounded-2xl p-3 flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-300 flex items-center justify-center shrink-0">💳</span>
+            <div class="min-w-0"><div class="font-bold leading-tight truncate">Cobro Certificado MP</div><div class="text-[10px] text-slate-400 truncate">Verificación real API</div></div>
           </div>
-          <div class="bg-white/5 border border-white/10 rounded-2xl p-3 flex items-center gap-2.5">
-            <i data-lucide="bar-chart-3" class="w-4 h-4 text-emerald-400 shrink-0"></i>
-            <span class="truncate">Costos, Gastos &amp; Excel</span>
+          <div class="bg-white/[0.06] border border-white/10 rounded-2xl p-3 flex items-center gap-2.5">
+            <span class="w-8 h-8 rounded-xl bg-fuchsia-500/20 text-fuchsia-300 flex items-center justify-center shrink-0">🔴</span>
+            <div class="min-w-0"><div class="font-bold leading-tight truncate">Venta en Vivo &amp; Chat</div><div class="text-[10px] text-slate-400 truncate">TikTok/IG Live + Balance</div></div>
           </div>
+        </div>
+
+        <div class="relative z-10 pt-2 border-t border-white/10 flex items-center justify-between gap-2 flex-wrap">
+          <span class="text-[11px] text-purple-200/80 font-medium">¿Primera vez en VentaFlow?</span>
+          <button type="button" onclick="openV19QuickGuide()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-white font-bold text-xs transition-all">
+            <span>📖</span>
+            <span>Ver Guía Interactiva</span>
+          </button>
         </div>
       </div>
 
       <!-- Right Column: Auth Form Card -->
-      <div class="lg:col-span-6 bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-200/90 flex flex-col justify-center space-y-5">
+      <div class="lg:col-span-6 bg-white rounded-3xl p-6 sm:p-8 shadow-xl border border-slate-200/90 flex flex-col justify-center space-y-4">
         <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-2xl text-xs">
           <button type="button" onclick="toggleAuthMode('login')" id="auth-tab-login" class="py-2.5 rounded-xl font-bold bg-white text-slate-950 shadow-sm transition-all">Iniciar Sesión</button>
-          <button type="button" onclick="toggleAuthMode('register')" id="auth-tab-register" class="py-2.5 rounded-xl font-semibold text-slate-500 transition-all">Probar 3 Días Gratis</button>
+          <button type="button" onclick="toggleAuthMode('register')" id="auth-tab-register" class="py-2.5 rounded-xl font-semibold text-slate-500 transition-all">Crear Cuenta Gratis</button>
         </div>
 
-        <form id="auth-form" onsubmit="submitAuthForm(event)" class="space-y-3.5 text-xs">
+        <!-- Google Sign-In Section (v19) -->
+        <div id="google-auth-wrap" class="space-y-2">
+          <div id="google-gis-btn" class="flex justify-center"></div>
+          <button type="button" id="btn-google-fallback" onclick="triggerGoogleSignIn()" class="w-full py-2.5 px-4 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl font-bold text-xs flex items-center justify-center gap-2.5 shadow-sm active:scale-[0.99] transition-all">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5.04c1.94 0 3.51.68 4.75 1.81l3.48-3.48C18.14 1.44 15.32.25 12 .25 7.31.25 3.25 2.94 1.28 6.86l4.06 3.15C6.31 7.12 8.93 5.04 12 5.04z"/><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.92 3.72-8.69z"/><path fill="#FBBC05" d="M5.34 14.01c-.24-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29L1.28 6.28C.47 7.9 0 9.73 0 11.72s.47 3.82 1.28 5.44l4.06-3.15z"/><path fill="#34A853" d="M12 23.25c3.24 0 5.95-1.07 7.94-2.91l-3.7-2.87c-1.07.72-2.45 1.15-4.24 1.15-3.07 0-5.69-2.08-6.66-4.97l-4.06 3.15C3.25 20.56 7.31 23.25 12 23.25z"/></svg>
+            <span>Continuar con Google</span>
+          </button>
+          <div class="flex items-center gap-2 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            <span class="flex-1 h-px bg-slate-200"></span>
+            <span>o con tu correo electrónico</span>
+            <span class="flex-1 h-px bg-slate-200"></span>
+          </div>
+        </div>
+
+        <form id="auth-form" onsubmit="submitAuthForm(event)" class="space-y-3 text-xs">
           <div id="auth-store-wrap" class="hidden space-y-3">
             <div>
               <label class="font-semibold text-slate-700 block mb-1">Nombre de tu Tienda / Comercio *</label>
@@ -227,8 +350,8 @@
             </div>
           </div>
           <div>
-            <label class="font-semibold text-slate-700 block mb-1">Correo Electrónico *</label>
-            <input type="email" id="auth-email" required placeholder="tu@correo.com" class="w-full min-w-0 px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900">
+            <label class="font-semibold text-slate-700 block mb-1">Correo Electrónico (Gmail u otro) *</label>
+            <input type="email" id="auth-email" required placeholder="tu@gmail.com" class="w-full min-w-0 px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900">
           </div>
           <div>
             <div class="flex items-center justify-between mb-1">
@@ -238,6 +361,18 @@
             <input type="password" id="auth-password" required placeholder="••••••••" class="w-full min-w-0 px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:border-slate-900">
           </div>
 
+          <!-- Verificación de Correo por Código Automático de 6 Dígitos (solo en Crear Cuenta) -->
+          <div id="auth-email-verify-box" class="hidden p-3.5 bg-violet-50/70 border border-violet-200 rounded-2xl space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <label class="font-extrabold text-violet-950 text-[11px]">📧 Verificación de Correo (Código de 6 dígitos)</label>
+              <button type="button" id="btn-send-verify-code" onclick="sendEmailVerificationCode()" class="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-extrabold text-[10px] shadow-sm transition-all">
+                Enviar código a mi Gmail
+              </button>
+            </div>
+            <input type="text" id="auth-verify-code" maxlength="6" inputmode="numeric" placeholder="000000" class="w-full px-3 py-2 bg-white border border-violet-300 rounded-xl font-mono font-black text-center text-base tracking-[0.45em] text-slate-900 outline-none focus:border-violet-600">
+            <p id="auth-verify-msg" class="text-[10px] text-slate-600 leading-snug">Presioná <b>Enviar código a mi Gmail</b>, revisá tu correo e ingresá los 6 dígitos para verificar tu cuenta.</p>
+          </div>
+
           <div id="auth-error" class="hidden p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-[11px] font-semibold"></div>
 
           <button type="submit" id="auth-submit-btn" class="w-full py-3.5 bg-slate-950 hover:bg-slate-800 text-white font-bold rounded-xl shadow-md text-xs sm:text-sm active:scale-[0.98] transition-all">
@@ -245,9 +380,9 @@
           </button>
         </form>
 
-        <div class="pt-3 border-t border-slate-100 flex flex-col gap-2.5">
+        <div class="pt-3 border-t border-slate-100 flex flex-col gap-2">
           <button type="button" onclick="openStaffLoginModal()" class="w-full py-2.5 px-3 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-xl text-[11px] font-semibold flex items-center justify-center gap-1.5">
-            <i data-lucide="user-check" class="w-3.5 h-3.5 text-slate-600"></i>
+            <i data-lucide="user-check" class="w-3.5 h-3.5 text-slate-600 shrink-0"></i>
             <span>Ingreso Empleado / Modo Despacho (con PIN)</span>
           </button>
           <p class="text-center text-[11px] text-slate-400">
@@ -339,58 +474,58 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-1.5 shrink-0">
-        <a href="/control" target="_blank" id="btn-open-admin" class="hidden px-2.5 py-1.5 rounded-xl text-[10px] font-bold bg-slate-950 hover:bg-slate-800 text-white shadow-sm flex items-center gap-1">
-          <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
-          <span>Control SaaS</span>
+      <div class="flex items-center gap-1 sm:gap-1.5 shrink-0 flex-wrap justify-end">
+        <a href="/control" target="_blank" id="btn-open-admin" class="hidden px-2.5 py-1.5 rounded-xl text-[10px] font-bold bg-slate-950 hover:bg-slate-800 text-white shadow-sm inline-flex items-center gap-1 whitespace-nowrap">
+          <i data-lucide="shield-check" class="w-3.5 h-3.5 shrink-0"></i>
+          <span class="hidden sm:inline">Control SaaS</span>
         </a>
-        <button onclick="toggleHelpHints()" id="btn-toggle-help" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200" title="Mostrar u ocultar todas las explicaciones paso a paso">
-          <i data-lucide="lightbulb" class="w-3.5 h-3.5 text-amber-600"></i>
-          <span id="help-toggle-label">Ayudas ON</span>
+        <button onclick="toggleHelpHints()" id="btn-toggle-help" class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-[10px] font-semibold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 whitespace-nowrap" title="Mostrar u ocultar todas las explicaciones paso a paso">
+          <i data-lucide="lightbulb" class="w-3.5 h-3.5 text-amber-600 shrink-0"></i>
+          <span id="help-toggle-label" class="hidden sm:inline">Ayudas ON</span>
         </button>
-        <button onclick="openGuideModal()" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200" title="Manual y Tutorial interactivo">
-          <i data-lucide="help-circle" class="w-3.5 h-3.5 text-slate-600"></i>
+        <button onclick="openV19QuickGuide()" class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-[10px] font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 whitespace-nowrap" title="Guía Rápida Interactiva">
+          <i data-lucide="help-circle" class="w-3.5 h-3.5 text-slate-600 shrink-0"></i>
           <span>Guía</span>
         </button>
-        <button onclick="enableAndTestLiveAlerts()" id="btn-live-alerts" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200" title="Activar alerta sonora y notificación de nuevos pedidos">
-          <i data-lucide="bell" class="w-3 h-3 text-emerald-600"></i>
-          <span>Alertas</span>
+        <button onclick="enableAndTestLiveAlerts()" id="btn-live-alerts" class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-[10px] font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap" title="Activar alerta sonora y notificación de nuevos pedidos">
+          <i data-lucide="bell" class="w-3.5 h-3.5 text-emerald-600 shrink-0"></i>
+          <span class="hidden sm:inline">Alertas</span>
         </button>
-        <button onclick="openMPGuideModal()" id="mp-status-pill" class="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-semibold bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200">
-          <i data-lucide="key" class="w-3 h-3 text-violet-600"></i>
+        <button onclick="openMPGuideModal()" id="mp-status-pill" class="inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-[10px] font-semibold bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 whitespace-nowrap">
+          <i data-lucide="key" class="w-3.5 h-3.5 text-violet-600 shrink-0"></i>
           <span id="mp-status-text">MP</span>
         </button>
-        <button onclick="logoutUser()" class="p-1.5 rounded-xl text-slate-400 hover:text-rose-600" title="Cerrar sesión">
+        <button onclick="logoutUser()" class="p-1.5 rounded-xl text-slate-400 hover:text-rose-600 shrink-0" title="Cerrar sesión">
           <i data-lucide="log-out" class="w-4 h-4"></i>
         </button>
       </div>
       </div>
 
       <!-- Desktop Horizontal SaaS Navigation Bar -->
-      <div id="desktop-nav" class="hidden md:flex items-center gap-2 pt-3 mt-2.5 border-t border-purple-50 text-xs">
-        <button type="button" onclick="switchTab('sale')" id="dnav-btn-sale" class="px-4 py-2 rounded-xl font-extrabold bg-purple-100 text-purple-900 flex items-center gap-2 transition-all">
-          <i data-lucide="shopping-bag" class="w-4 h-4"></i>
+      <div id="desktop-nav" class="hidden md:flex flex-wrap items-center gap-1.5 pt-2.5 mt-2.5 border-t border-purple-50 text-xs">
+        <button type="button" onclick="switchTab('sale')" id="dnav-btn-sale" class="px-3 py-2 rounded-xl font-extrabold bg-purple-100 text-purple-900 inline-flex items-center gap-1.5 transition-all">
+          <i data-lucide="shopping-bag" class="w-4 h-4 shrink-0"></i>
           <span>Nuevo Pedido</span>
         </button>
-        <button type="button" onclick="switchTab('dispatches')" id="dnav-btn-dispatches" class="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 flex items-center gap-2 transition-all">
-          <i data-lucide="truck" class="w-4 h-4"></i>
+        <button type="button" onclick="switchTab('dispatches')" id="dnav-btn-dispatches" class="px-3 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 inline-flex items-center gap-1.5 transition-all">
+          <i data-lucide="truck" class="w-4 h-4 shrink-0"></i>
           <span>Despachos &amp; Correo</span>
           <span id="dsk-dispatch-badge" class="hidden px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-black">0</span>
         </button>
-        <button type="button" onclick="switchTab('catalog')" id="dnav-btn-catalog" class="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 flex items-center gap-2 transition-all">
-          <i data-lucide="tag" class="w-4 h-4"></i>
+        <button type="button" onclick="switchTab('catalog')" id="dnav-btn-catalog" class="px-3 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 inline-flex items-center gap-1.5 transition-all">
+          <i data-lucide="tag" class="w-4 h-4 shrink-0"></i>
           <span>Catálogo &amp; Ofertas</span>
         </button>
-        <button type="button" onclick="switchTab('promos')" id="dnav-btn-promos" class="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 flex items-center gap-2 transition-all">
-          <i data-lucide="ticket" class="w-4 h-4"></i>
+        <button type="button" onclick="switchTab('promos')" id="dnav-btn-promos" class="px-3 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 inline-flex items-center gap-1.5 transition-all">
+          <i data-lucide="ticket" class="w-4 h-4 shrink-0"></i>
           <span>Promos &amp; Cupones</span>
         </button>
-        <button type="button" onclick="switchTab('audit')" id="dnav-btn-audit" class="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 flex items-center gap-2 transition-all">
-          <i data-lucide="bar-chart-2" class="w-4 h-4"></i>
+        <button type="button" onclick="switchTab('audit')" id="dnav-btn-audit" class="px-3 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 inline-flex items-center gap-1.5 transition-all">
+          <i data-lucide="bar-chart-2" class="w-4 h-4 shrink-0"></i>
           <span>Resumen &amp; Ganancias</span>
         </button>
-        <button type="button" onclick="switchTab('settings')" id="dnav-btn-settings" class="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 flex items-center gap-2 transition-all">
-          <i data-lucide="settings" class="w-4 h-4"></i>
+        <button type="button" onclick="switchTab('settings')" id="dnav-btn-settings" class="px-3 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 inline-flex items-center gap-1.5 transition-all">
+          <i data-lucide="settings" class="w-4 h-4 shrink-0"></i>
           <span>Configuración Tienda</span>
         </button>
       </div>
@@ -424,23 +559,23 @@
         </button>
       </div>
 
-      <!-- Tablero Principal Accionable (v18) -->
-      <div id="v18-kpi-strip" class="grid grid-cols-2 sm:grid-cols-4 gap-2 no-print">
-        <button type="button" onclick="switchTab('dispatches')" class="bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-2xl p-2.5 text-left transition-all">
-          <span class="text-[9px] font-black uppercase text-emerald-700 block">🟢 Listos p/ Despachar</span>
-          <span id="kpi-ready-dispatch" class="text-base font-black text-emerald-900">0</span>
+      <!-- Tablero Principal Accionable (v18/v19) -->
+      <div id="v18-kpi-strip" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 no-print">
+        <button type="button" onclick="switchTab('dispatches')" class="bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-2xl p-3 text-left transition-all shadow-sm">
+          <span class="text-[10px] font-black uppercase tracking-wide text-emerald-700 inline-flex items-center gap-1 leading-tight"><span>🟢</span><span class="truncate">Listos p/ Despachar</span></span>
+          <span id="kpi-ready-dispatch" class="text-lg font-black text-emerald-950 tabular-nums leading-none mt-1">0</span>
         </button>
-        <button type="button" onclick="switchTab('dispatches')" class="bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-2xl p-2.5 text-left transition-all">
-          <span class="text-[9px] font-black uppercase text-amber-700 block">🔒 Esperando Pago/Envío</span>
-          <span id="kpi-waiting-gate" class="text-base font-black text-amber-900">0</span>
+        <button type="button" onclick="switchTab('dispatches')" class="bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-2xl p-3 text-left transition-all shadow-sm">
+          <span class="text-[10px] font-black uppercase tracking-wide text-amber-700 inline-flex items-center gap-1 leading-tight"><span>🔒</span><span class="truncate">Esperando Pago</span></span>
+          <span id="kpi-waiting-gate" class="text-lg font-black text-amber-950 tabular-nums leading-none mt-1">0</span>
         </button>
-        <button type="button" onclick="switchTab('dispatches')" class="bg-violet-50 hover:bg-violet-100 border border-violet-200 rounded-2xl p-2.5 text-left transition-all">
-          <span class="text-[9px] font-black uppercase text-violet-700 block">💬 Chats sin Leer</span>
-          <span id="kpi-unread-chats" class="text-base font-black text-violet-900">0</span>
+        <button type="button" onclick="switchTab('dispatches')" class="bg-violet-50 hover:bg-violet-100 border border-violet-200 rounded-2xl p-3 text-left transition-all shadow-sm">
+          <span class="text-[10px] font-black uppercase tracking-wide text-violet-700 inline-flex items-center gap-1 leading-tight"><span>💬</span><span class="truncate">Chats sin Leer</span></span>
+          <span id="kpi-unread-chats" class="text-lg font-black text-violet-950 tabular-nums leading-none mt-1">0</span>
         </button>
-        <button type="button" id="kpi-today-sales-btn" onclick="switchTab('audit')" class="bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-2xl p-2.5 text-left transition-all">
-          <span class="text-[9px] font-black uppercase text-purple-700 block">💰 Venta Hoy</span>
-          <span id="kpi-today-sales" class="text-base font-black text-purple-900">$ 0</span>
+        <button type="button" id="kpi-today-sales-btn" onclick="switchTab('audit')" class="bg-purple-50 hover:bg-purple-100 border border-purple-200 rounded-2xl p-3 text-left transition-all shadow-sm">
+          <span class="text-[10px] font-black uppercase tracking-wide text-purple-700 inline-flex items-center gap-1 leading-tight"><span>💰</span><span class="truncate">Venta Hoy</span></span>
+          <span id="kpi-today-sales" class="text-lg font-black text-purple-950 tabular-nums leading-none mt-1">$ 0</span>
         </button>
       </div>
 
@@ -3204,17 +3339,183 @@
 
       if (mode === 'register') {
         storeWrap.classList.remove('hidden');
+        document.getElementById('auth-email-verify-box')?.classList.remove('hidden');
         if (forgotBtn) forgotBtn.classList.add('hidden');
-        btn.innerText = '🎁 Crear Comercio y Activar 3 Días Gratis';
+        btn.innerText = '🎁 Verificar y Crear mi Comercio Gratis';
         tReg.className = 'py-2.5 rounded-xl font-bold bg-white text-purple-900 shadow-sm transition-all';
         tLogin.className = 'py-2.5 rounded-xl font-bold text-slate-500 transition-all';
       } else {
         storeWrap.classList.add('hidden');
+        document.getElementById('auth-email-verify-box')?.classList.add('hidden');
         if (forgotBtn) forgotBtn.classList.remove('hidden');
         btn.innerText = 'Ingresar a mi Comercio';
         tLogin.className = 'py-2.5 rounded-xl font-bold bg-white text-purple-900 shadow-sm transition-all';
         tReg.className = 'py-2.5 rounded-xl font-bold text-slate-500 transition-all';
       }
+    }
+
+    let _v19AuthMeta = { google_client_id: '', smtp_configured: false };
+    let _v19GisLoaded = false;
+
+    async function initV19AuthProviders() {
+      try {
+        const res = await fetch('/api/health');
+        if (!res.ok) return;
+        const h = await res.json();
+        _v19AuthMeta.google_client_id = String(h.google_client_id || '').trim();
+        _v19AuthMeta.smtp_configured = Boolean(h.smtp_configured);
+        if (_v19AuthMeta.google_client_id && !_v19GisLoaded) {
+          const s = document.createElement('script');
+          s.src = 'https://accounts.google.com/gsi/client';
+          s.async = true;
+          s.defer = true;
+          s.onload = () => {
+            _v19GisLoaded = true;
+            if (window.google && google.accounts && google.accounts.id) {
+              google.accounts.id.initialize({
+                client_id: _v19AuthMeta.google_client_id,
+                callback: handleGoogleCredentialResponse
+              });
+              const box = document.getElementById('google-gis-btn');
+              if (box) {
+                box.innerHTML = '';
+                google.accounts.id.renderButton(box, { theme: 'outline', size: 'large', width: 320, text: 'continue_with', shape: 'pill' });
+                document.getElementById('btn-google-fallback')?.classList.add('hidden');
+              }
+            }
+          };
+          document.head.appendChild(s);
+        }
+      } catch (e) {}
+    }
+
+    function triggerGoogleSignIn() {
+      if (_v19AuthMeta.google_client_id && window.google && google.accounts && google.accounts.id) {
+        google.accounts.id.prompt();
+        return;
+      }
+      const errBox = document.getElementById('auth-error');
+      if (errBox) {
+        errBox.innerText = 'Para activar el botón de Google, el administrador debe cargar su GOOGLE_CLIENT_ID en Render o en el Panel Admin. Mientras tanto podés ingresar o crear cuenta con tu Gmail.';
+        errBox.classList.remove('hidden');
+      }
+    }
+
+    async function handleGoogleCredentialResponse(response) {
+      const errBox = document.getElementById('auth-error');
+      if (errBox) errBox.classList.add('hidden');
+      try {
+        const store_name = (document.getElementById('auth-store-name')?.value || '').trim();
+        const data = await api('/api/auth/google', {
+          method: 'POST',
+          body: JSON.stringify({ id_token: response.credential, store_name })
+        });
+        sessionToken = data.token;
+        localStorage.setItem(SESSION_KEY, sessionToken);
+        currentUser = data.user;
+        await routeAfterAuth();
+      } catch (err) {
+        if (errBox) {
+          errBox.innerText = err.message || 'No se pudo iniciar sesión con Google';
+          errBox.classList.remove('hidden');
+        }
+      }
+    }
+
+    async function sendEmailVerificationCode() {
+      const email = (document.getElementById('auth-email')?.value || '').trim();
+      const store_name = (document.getElementById('auth-store-name')?.value || '').trim();
+      const btn = document.getElementById('btn-send-verify-code');
+      const msg = document.getElementById('auth-verify-msg');
+      const errBox = document.getElementById('auth-error');
+      if (errBox) errBox.classList.add('hidden');
+      if (!email || !email.includes('@')) {
+        if (errBox) { errBox.innerText = 'Escribí primero tu correo electrónico (ej: tunombre@gmail.com).'; errBox.classList.remove('hidden'); }
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.innerText = 'Enviando...'; }
+      try {
+        const data = await api('/api/auth/send-verification-code', {
+          method: 'POST',
+          body: JSON.stringify({ email, store_name })
+        });
+        if (msg) {
+          msg.className = 'text-[10px] font-bold text-emerald-700 leading-snug';
+          msg.innerText = data.message || '¡Código enviado! Revisá tu bandeja de Gmail.';
+        }
+        if (data.dev_code && document.getElementById('auth-verify-code')) {
+          document.getElementById('auth-verify-code').value = data.dev_code;
+        }
+        let sec = 45;
+        const iv = setInterval(() => {
+          sec--;
+          if (btn) btn.innerText = sec > 0 ? `Reenviar (${sec}s)` : 'Reenviar código';
+          if (sec <= 0) { clearInterval(iv); if (btn) btn.disabled = false; }
+        }, 1000);
+      } catch (err) {
+        if (errBox) { errBox.innerText = err.message || 'No se pudo enviar el código'; errBox.classList.remove('hidden'); }
+        if (btn) { btn.disabled = false; btn.innerText = 'Enviar código a mi Gmail'; }
+      }
+    }
+
+    function dismissIntroSplash() {
+      const el = document.getElementById('vf-intro-splash');
+      if (!el) return;
+      sessionStorage.setItem('vf_intro_seen', '1');
+      el.classList.add('vf-intro-hide');
+      setTimeout(() => { el.classList.add('hidden'); }, 460);
+    }
+
+    let _v19GuideIdx = 0;
+    const V19_GUIDE_STEPS = [
+      { icon: '🛍️', title: '1. Cargá tu Catálogo y Mayorista', desc: 'Subí productos con fotos, múltiples categorías, tonos/variantes y escalas mayoristas automáticas desde tu costo real. Podés escanear códigos de barras con la cámara.' },
+      { icon: '🔥', title: '2. Vendé por Tienda Online o en Vivo', desc: 'Compartí el link de tu tienda con carrito inteligente (2x1, 2ª unidad % OFF por tonos, cupones y referidos) o usá el Modo Venta en Vivo para cargar pedidos de TikTok/IG en 5 segundos.' },
+      { icon: '💳', title: '3. Cobros Certificados y Correo Argentino', desc: 'El sistema verifica automáticamente el pago exacto en Mercado Pago y permite que tu cliente elija la sucursal oficial de Correo Argentino y abone el envío antes de despachar.' },
+      { icon: '🛡️', title: '4. Despacho Blindado y Ganancia Real', desc: 'Cada pedido muestra candado 🟢/🔒, empaque con código de barras, doble foto anti-reclamos, chat en vivo con el cliente y balance con tu ganancia limpia real post-comisión MP.' }
+    ];
+
+    function openV19QuickGuide() {
+      _v19GuideIdx = 0;
+      renderV19GuideStep();
+      document.getElementById('modal-v19-guide')?.classList.remove('hidden');
+      lucide.createIcons();
+    }
+
+    function closeV19QuickGuide() {
+      document.getElementById('modal-v19-guide')?.classList.add('hidden');
+    }
+
+    function stepV19Guide(delta) {
+      if (_v19GuideIdx + delta >= V19_GUIDE_STEPS.length) {
+        closeV19QuickGuide();
+        return;
+      }
+      _v19GuideIdx = Math.max(0, Math.min(V19_GUIDE_STEPS.length - 1, _v19GuideIdx + delta));
+      renderV19GuideStep();
+    }
+
+    function renderV19GuideStep() {
+      const st = V19_GUIDE_STEPS[_v19GuideIdx];
+      const box = document.getElementById('v19-guide-content');
+      const cnt = document.getElementById('v19-guide-step-counter');
+      const dots = document.getElementById('v19-guide-dots');
+      const prevBtn = document.getElementById('v19-guide-prev');
+      const nextBtn = document.getElementById('v19-guide-next');
+      if (cnt) cnt.innerText = `Paso ${_v19GuideIdx + 1} de ${V19_GUIDE_STEPS.length}`;
+      if (box && st) {
+        box.innerHTML = `
+          <div class="p-4 rounded-2xl bg-gradient-to-br from-purple-50 to-fuchsia-50 border border-purple-100 text-center space-y-2.5">
+            <div class="w-14 h-14 mx-auto rounded-2xl bg-white shadow-sm flex items-center justify-center text-3xl">${st.icon}</div>
+            <h4 class="font-black text-base text-slate-900 leading-tight">${st.title}</h4>
+            <p class="text-xs text-slate-600 leading-relaxed">${st.desc}</p>
+          </div>
+        `;
+      }
+      if (dots) {
+        dots.innerHTML = V19_GUIDE_STEPS.map((_, i) => `<span class="h-1.5 rounded-full transition-all ${i === _v19GuideIdx ? 'w-6 bg-purple-600' : 'w-1.5 bg-slate-200'}"></span>`).join('');
+      }
+      if (prevBtn) prevBtn.disabled = (_v19GuideIdx === 0);
+      if (nextBtn) nextBtn.innerText = _v19GuideIdx === V19_GUIDE_STEPS.length - 1 ? '¡Empezar ahora! 🚀' : 'Siguiente →';
     }
 
     async function submitAuthForm(e) {
@@ -3226,12 +3527,13 @@
       const password = document.getElementById('auth-password').value;
       const store_name = document.getElementById('auth-store-name').value.trim();
       const recovery_pin = document.getElementById('auth-recovery-pin')?.value.trim() || '';
+      const verification_code = (document.getElementById('auth-verify-code')?.value || '').trim();
 
       try {
         const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
         const data = await api(endpoint, {
           method: 'POST',
-          body: JSON.stringify({ email, password, store_name, recovery_pin })
+          body: JSON.stringify({ email, password, store_name, recovery_pin, verification_code })
         });
         sessionToken = data.token;
         localStorage.setItem(SESSION_KEY, sessionToken);
@@ -9453,6 +9755,12 @@
         setTimeout(() => { if (typeof confetti === 'function') confetti({ particleCount: 100, spread: 80 }); }, 400);
         window.history.replaceState({}, '', '/');
       }
+      if (sessionStorage.getItem('vf_intro_seen') === '1') {
+        document.getElementById('vf-intro-splash')?.classList.add('hidden');
+      } else {
+        setTimeout(() => dismissIntroSplash(), 1500);
+      }
+      initV19AuthProviders();
       refreshAuthStatus();
     });
   </script>

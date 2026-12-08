@@ -554,6 +554,7 @@ def load_config(conn=None):
         "SMTP_PORT": os.environ.get("SMTP_PORT", "587"),
         "SMTP_USER": os.environ.get("SMTP_USER", ""),
         "SMTP_PASS": os.environ.get("SMTP_PASS", ""),
+        "GOOGLE_CLIENT_ID": os.environ.get("GOOGLE_CLIENT_ID", ""),
         "ADMIN_TOTP_ENABLED": "0",
         "ADMIN_TOTP_SECRET": "",
         "ADMIN_TOTP_PENDING_SECRET": "",
@@ -748,6 +749,14 @@ def init_db():
             email TEXT PRIMARY KEY,
             code_hash TEXT NOT NULL,
             expires_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS email_verifications (
+            email TEXT PRIMARY KEY,
+            code_hash TEXT NOT NULL,
+            expires_at TEXT NOT NULL,
+            attempts INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS store_profiles (
@@ -1040,6 +1049,8 @@ def init_db():
         "ALTER TABLE orders ADD COLUMN dispatch_gate_override INTEGER DEFAULT 0",
         "ALTER TABLE store_profiles ADD COLUMN mp_fee_pct REAL DEFAULT 0",
         "ALTER TABLE products ADD COLUMN bundle_items_json TEXT DEFAULT '[]'",
+        "ALTER TABLE users ADD COLUMN email_verified INTEGER DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN google_sub TEXT DEFAULT ''",
     ]
     for alter_sql in migrations:
         try:
@@ -3181,6 +3192,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'db_provider': detect_db_provider(),
                     'mp_platform_configured': bool(cfg.get('PLATFORM_MP_ACCESS_TOKEN') or cfg.get('PLATFORM_MP_PAY_LINK')),
                     'smtp_configured': bool(cfg.get('SMTP_HOST') and cfg.get('SMTP_USER') and cfg.get('SMTP_PASS')),
+                    'google_client_id': (cfg.get('GOOGLE_CLIENT_ID') or '').strip(),
+                    'google_auth_enabled': bool((cfg.get('GOOGLE_CLIENT_ID') or '').strip()),
                     'totp_enabled': cfg.get('ADMIN_TOTP_ENABLED') == '1',
                     'last_auto_backup_at': cfg.get('LAST_AUTO_BACKUP_AT', ''),
                     'subscription_price': SUBSCRIPTION_PRICE,
@@ -4135,6 +4148,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'smtp_port': int(cfg.get('SMTP_PORT') or 587),
                         'smtp_user': cfg.get('SMTP_USER', ''),
                         'smtp_configured': bool(cfg.get('SMTP_HOST') and cfg.get('SMTP_USER') and cfg.get('SMTP_PASS')),
+                        'google_client_id': (cfg.get('GOOGLE_CLIENT_ID') or '').strip(),
                         'totp_enabled': cfg.get('ADMIN_TOTP_ENABLED') == '1',
                         'last_auto_backup_at': cfg.get('LAST_AUTO_BACKUP_AT', '')
                     }
@@ -4260,6 +4274,151 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(413, {'error': 'El tamaño de la solicitud supera el límite de seguridad permitido.'})
             return
 
+        # Enviar código automático de 6 dígitos al correo (Gmail/SMTP) para verificar cuenta nueva (v19)
+        if path == '/api/auth/send-verification-code':
+            if not SHIELD.check_rate('auth_vcode', ip, limit=5, window_sec=60):
+                self.send_json(429, {'error': 'Demasiados códigos solicitados. Esperá un minuto.'})
+                return
+            email = (body.get('email') or '').strip().lower()[:120]
+            store_name = (body.get('store_name') or 'tu tienda').strip()[:80]
+            if not email or '@' not in email or '.' not in email.split('@')[-1]:
+                self.send_json(400, {'error': 'Ingresá un correo electrónico válido (ej: tunombre@gmail.com).'})
+                return
+            conn = get_db()
+            try:
+                if conn.execute('SELECT id FROM users WHERE email = ?', (email,)).fetchone():
+                    self.send_json(409, {'error': 'Ese correo ya está registrado. Iniciá sesión con tu cuenta.'})
+                    return
+                cfg = load_config(conn)
+                code_6 = f"{secrets.randbelow(900000) + 100000}"
+                code_h = hashlib.sha256(f"{email}:{code_6}".encode('utf-8')).hexdigest()
+                now = utc_now()
+                exp_iso = (now + timedelta(minutes=15)).isoformat()
+                conn.execute(
+                    '''INSERT INTO email_verifications (email, code_hash, expires_at, attempts, created_at)
+                       VALUES (?, ?, ?, 0, ?)
+                       ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0, created_at = excluded.created_at''',
+                    (email, code_h, exp_iso, now.isoformat())
+                )
+                conn.commit()
+                smtp_ready = bool(cfg.get('SMTP_HOST') and cfg.get('SMTP_USER') and cfg.get('SMTP_PASS'))
+                sent_ok = False
+                if smtp_ready:
+                    try:
+                        mail_body = (
+                            f"¡Hola! Bienvenido/a a VentaFlow POS.\n\n"
+                            f"Tu código de verificación para activar {store_name} es:\n\n"
+                            f"    {code_6}\n\n"
+                            f"Ingresá este código de 6 dígitos en la pantalla de registro (vence en 15 minutos).\n"
+                            f"Si no solicitaste esta cuenta, podés ignorar este mensaje."
+                        )
+                        sent_ok = send_smtp_email(cfg, email, f"Tu código de verificación VentaFlow POS: {code_6}", mail_body)
+                    except Exception:
+                        sent_ok = False
+                if smtp_ready and not sent_ok:
+                    self.send_json(502, {'error': 'No pudimos enviar el correo en este momento. Verificá tu dirección de email e intentá nuevamente.'})
+                    return
+                resp_payload = {
+                    'ok': True,
+                    'sent_via_email': sent_ok,
+                    'smtp_configured': smtp_ready,
+                    'message': f"Te enviamos un código de 6 dígitos a {email}. Revisá tu bandeja de entrada o Spam." if sent_ok else "El envío automático de correo (SMTP/Gmail) aún no fue configurado por el administrador. Podés continuar el registro."
+                }
+                if not smtp_ready and not IS_POSTGRES and not os.environ.get('RENDER'):
+                    resp_payload['dev_code'] = code_6
+                self.send_json(200, resp_payload)
+            finally:
+                conn.close()
+            return
+
+        # Inicio de sesión / Registro automático con Google Sign-In (GIS ID Token) (v19)
+        if path == '/api/auth/google':
+            if not SHIELD.check_rate('auth_google', ip, limit=12, window_sec=60):
+                self.send_json(429, {'error': 'Demasiados intentos. Esperá un minuto.'})
+                return
+            id_token = str(body.get('id_token') or '').strip()
+            custom_store = (body.get('store_name') or '').strip()[:80]
+            if not id_token:
+                self.send_json(400, {'error': 'Falta el token de autenticación de Google.'})
+                return
+            conn = get_db()
+            try:
+                cfg = load_config(conn)
+                g_client_id = (cfg.get('GOOGLE_CLIENT_ID') or '').strip()
+                if not g_client_id:
+                    self.send_json(400, {'error': 'El inicio con Google aún no tiene GOOGLE_CLIENT_ID configurado en el servidor.'})
+                    return
+                try:
+                    verify_url = f"https://oauth2.googleapis.com/tokeninfo?id_token={urllib.parse.quote(id_token, safe='')}"
+                    req_g = urllib.request.Request(verify_url, headers={'User-Agent': 'VentaFlowPOS/19.0'})
+                    with urllib.request.urlopen(req_g, timeout=10) as resp_g:
+                        gdata = json.loads(resp_g.read().decode('utf-8'))
+                except Exception:
+                    self.send_json(401, {'error': 'No se pudo validar tu sesión con Google. Intentá nuevamente.'})
+                    return
+                aud = str(gdata.get('aud') or '').strip()
+                g_email = str(gdata.get('email') or '').strip().lower()[:120]
+                g_sub = str(gdata.get('sub') or '').strip()[:80]
+                g_verified = str(gdata.get('email_verified') or '').lower() == 'true'
+                g_name = str(gdata.get('name') or gdata.get('given_name') or '').strip()[:60]
+                if aud != g_client_id or not g_email or not g_verified:
+                    self.send_json(401, {'error': 'Token de Google inválido o correo no verificado por Google.'})
+                    return
+
+                now = utc_now()
+                now_iso = now.isoformat()
+                user = conn.execute('SELECT * FROM users WHERE email = ?', (g_email,)).fetchone()
+                is_new = False
+                if not user:
+                    is_new = True
+                    trial_days = max(0, int(cfg.get('TRIAL_DAYS') or DEFAULT_TRIAL_DAYS))
+                    sub_status = 'active' if trial_days > 0 else 'pending'
+                    sub_exp = (now + timedelta(days=trial_days)).isoformat() if trial_days > 0 else None
+                    is_trial = 1 if trial_days > 0 else 0
+                    sname = custom_store or (f"Tienda de {g_name}" if g_name else g_email.split('@')[0].title())
+                    cur = conn.execute(
+                        '''INSERT INTO users (email, password_hash, recovery_pin_hash, role, store_name, subscription_status, subscription_expires_at, is_trial, email_verified, google_sub, created_at)
+                           VALUES (?, ?, '', 'merchant', ?, ?, ?, ?, 1, ?, ?)''',
+                        (g_email, hash_password(secrets.token_urlsafe(24)), sname[:80], sub_status, sub_exp, is_trial, g_sub, now_iso)
+                    )
+                    uid = cur.lastrowid
+                    slug = ensure_unique_slug(conn, sname[:80], uid)
+                    conn.execute('INSERT INTO store_profiles (user_id, name, slug) VALUES (?, ?, ?)', (uid, sname[:80], slug))
+                    conn.commit()
+                    user = conn.execute('SELECT * FROM users WHERE id = ?', (uid,)).fetchone()
+                else:
+                    conn.execute('UPDATE users SET email_verified = 1, google_sub = COALESCE(NULLIF(google_sub, \'\'), ?) WHERE id = ?', (g_sub, user['id']))
+                    conn.commit()
+
+                sess_token = secrets.token_urlsafe(32)
+                exp_iso = (now + timedelta(days=30)).isoformat()
+                conn.execute(
+                    'INSERT INTO sessions (token, user_id, scope, created_at, expires_at) VALUES (?, ?, ?, ?, ?)',
+                    (sess_token, user['id'], 'owner', now_iso, exp_iso)
+                )
+                conn.commit()
+                active_sub, days_left = compute_subscription_state(user)
+                self.send_json(200, {
+                    'token': sess_token,
+                    'is_new': is_new,
+                    'user': {
+                        'id': user['id'],
+                        'email': user['email'],
+                        'role': user['role'],
+                        'scope': 'owner',
+                        'store_name': user['store_name'],
+                        'subscription_status': 'active' if active_sub else 'expired',
+                        'is_trial': bool(user['is_trial']),
+                        'days_left': days_left,
+                        'subscription_expires_at': user['subscription_expires_at'],
+                        'has_recovery_pin': bool(user['recovery_pin_hash']),
+                        'email_verified': True
+                    }
+                })
+            finally:
+                conn.close()
+            return
+
         if path == '/api/auth/register':
             if not SHIELD.check_rate('auth_reg', ip, limit=8, window_sec=60):
                 self.send_json(429, {'error': 'Demasiados registros seguidos. Espera un minuto.'})
@@ -4284,6 +4443,38 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     return
 
                 cfg = load_config(conn)
+                smtp_ready = bool(cfg.get('SMTP_HOST') and cfg.get('SMTP_USER') and cfg.get('SMTP_PASS'))
+                vcode_in = re.sub(r'\D', '', str(body.get('verification_code') or ''))[:6]
+                email_verified_flag = 0
+                if smtp_ready or vcode_in:
+                    if len(vcode_in) != 6:
+                        self.send_json(400, {'error': 'Ingresá el código de 6 dígitos que enviamos a tu correo para verificar tu cuenta.'})
+                        return
+                    vrow = conn.execute('SELECT * FROM email_verifications WHERE email = ?', (email,)).fetchone()
+                    if not vrow:
+                        self.send_json(400, {'error': 'Primero solicitá el código de verificación a tu correo.'})
+                        return
+                    if int(vrow['attempts'] or 0) >= 5:
+                        self.send_json(429, {'error': 'Demasiados intentos incorrectos. Solicitá un código nuevo.'})
+                        return
+                    try:
+                        vexp = datetime.fromisoformat(vrow['expires_at'])
+                        if vexp.tzinfo is None:
+                            vexp = vexp.replace(tzinfo=timezone.utc)
+                    except Exception:
+                        vexp = utc_now() - timedelta(minutes=1)
+                    if utc_now() > vexp:
+                        self.send_json(400, {'error': 'El código venció. Solicitá uno nuevo.'})
+                        return
+                    expected_h = hashlib.sha256(f"{email}:{vcode_in}".encode('utf-8')).hexdigest()
+                    if not hmac.compare_digest(expected_h, vrow['code_hash']):
+                        conn.execute('UPDATE email_verifications SET attempts = attempts + 1 WHERE email = ?', (email,))
+                        conn.commit()
+                        self.send_json(400, {'error': 'Código de verificación incorrecto. Revisá tu Gmail e intentá de nuevo.'})
+                        return
+                    conn.execute('DELETE FROM email_verifications WHERE email = ?', (email,))
+                    email_verified_flag = 1
+
                 trial_days = max(0, int(cfg.get('TRIAL_DAYS') or DEFAULT_TRIAL_DAYS))
                 now = utc_now()
                 now_iso = now.isoformat()
@@ -4292,9 +4483,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                 is_trial = 1 if trial_days > 0 else 0
 
                 cur = conn.execute(
-                    '''INSERT INTO users (email, password_hash, recovery_pin_hash, role, store_name, subscription_status, subscription_expires_at, is_trial, created_at)
-                       VALUES (?, ?, ?, 'merchant', ?, ?, ?, ?, ?)''',
-                    (email, hash_password(password), hash_password(recovery_pin), store_name, sub_status, sub_exp, is_trial, now_iso)
+                    '''INSERT INTO users (email, password_hash, recovery_pin_hash, role, store_name, subscription_status, subscription_expires_at, is_trial, email_verified, created_at)
+                       VALUES (?, ?, ?, 'merchant', ?, ?, ?, ?, ?, ?)''',
+                    (email, hash_password(password), hash_password(recovery_pin), store_name, sub_status, sub_exp, is_trial, email_verified_flag, now_iso)
                 )
                 uid = cur.lastrowid
                 slug = ensure_unique_slug(conn, store_name, uid)
@@ -7032,6 +7223,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     updates['SMTP_USER'] = body['smtp_user'].strip()
                 if 'smtp_pass' in body and body['smtp_pass'].strip():
                     updates['SMTP_PASS'] = body['smtp_pass'].strip()
+                if 'google_client_id' in body:
+                    updates['GOOGLE_CLIENT_ID'] = str(body['google_client_id'] or '').strip()[:200]
                 save_config(updates, conn)
                 self.send_json(200, {'ok': True})
             finally:
