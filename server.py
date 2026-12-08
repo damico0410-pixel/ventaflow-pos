@@ -778,6 +778,7 @@ def init_db():
             transfer_discount_pct REAL DEFAULT 0,
             auto_promo_type TEXT DEFAULT 'none',
             auto_promo_pct REAL DEFAULT 0,
+            auto_promo_scope TEXT DEFAULT 'cart_lowest',
             coupons_json TEXT DEFAULT '[]',
             shipping_local_rate REAL DEFAULT 0,
             shipping_regional_rate REAL DEFAULT 0,
@@ -1020,6 +1021,7 @@ def init_db():
         "ALTER TABLE store_profiles ADD COLUMN shipping_patagonia_rate REAL DEFAULT 0",
         "ALTER TABLE store_profiles ADD COLUMN auto_promo_type TEXT DEFAULT 'none'",
         "ALTER TABLE store_profiles ADD COLUMN auto_promo_pct REAL DEFAULT 0",
+        "ALTER TABLE store_profiles ADD COLUMN auto_promo_scope TEXT DEFAULT 'cart_lowest'",
         "ALTER TABLE store_profiles ADD COLUMN wholesale_cart_min_qty INTEGER DEFAULT 0",
         "ALTER TABLE store_profiles ADD COLUMN wholesale_cart_min_amount REAL DEFAULT 0",
         "ALTER TABLE store_profiles ADD COLUMN ca_api_user TEXT DEFAULT ''",
@@ -1237,31 +1239,102 @@ def sanitize_profile_for_client(profile_row, conn=None, is_staff=False):
     return d
 
 
+def compute_promo_discount(ptype: str, ppct: float, pscope: str, items_list, subtotal: float, label_prefix: str = 'Promo'):
+    ptype = str(ptype or 'none').strip().lower()
+    pscope = str(pscope or 'cart_lowest').strip().lower()
+    if pscope not in ('cart_lowest', 'same_product'):
+        pscope = 'cart_lowest'
+    ppct = float(ppct or 0)
+    if subtotal <= 0 or ptype == 'none':
+        return 0.0, ''
+
+    def _item_group_key(it):
+        pid = str(it.get('productId') or it.get('product_id') or it.get('id') or '').strip()
+        if pid:
+            return pid
+        # Fallback: strip variant suffix " (Tono ...)" so different tones of same product group together
+        raw_name = str(it.get('name') or '').strip()
+        return re.sub(r'\s*\([^)]*\)\s*$', '', raw_name).strip().lower() or raw_name.lower()
+
+    if ptype in ('2x1', '3x2'):
+        group_n = 2 if ptype == '2x1' else 3
+        disc = 0.0
+        if pscope == 'same_product':
+            groups = {}
+            for it in (items_list or []):
+                q = max(0, int(it.get('quantity') or 0))
+                up = max(0.0, float(it.get('unitPrice') or it.get('price') or 0))
+                if q > 0 and up > 0:
+                    groups.setdefault(_item_group_key(it), []).extend([up] * min(q, 500))
+            for prices in groups.values():
+                free_cnt = len(prices) // group_n
+                if free_cnt > 0:
+                    prices.sort()
+                    disc += sum(prices[:free_cnt])
+        else:
+            unit_prices = []
+            for it in (items_list or []):
+                q = max(0, int(it.get('quantity') or 0))
+                up = max(0.0, float(it.get('unitPrice') or it.get('price') or 0))
+                if q > 0 and up > 0:
+                    unit_prices.extend([up] * min(q, 500))
+            free_cnt = len(unit_prices) // group_n
+            if free_cnt > 0:
+                unit_prices.sort()
+                disc = sum(unit_prices[:free_cnt])
+        disc = round(disc, 2)
+        if disc <= 0:
+            return 0.0, ''
+        scope_txt = 'mismo prod.' if pscope == 'same_product' else 'menor valor'
+        return disc, f"{label_prefix} {ptype.upper()} ({scope_txt})"
+
+    if ptype == 'second_unit_pct' and 0 < ppct <= 100:
+        disc = 0.0
+        if pscope == 'same_product':
+            groups = {}
+            for it in (items_list or []):
+                q = max(0, int(it.get('quantity') or 0))
+                up = max(0.0, float(it.get('unitPrice') or it.get('price') or 0))
+                if q > 0 and up > 0:
+                    groups.setdefault(_item_group_key(it), []).extend([up] * min(q, 500))
+            for prices in groups.values():
+                pairs = len(prices) // 2
+                if pairs > 0:
+                    prices.sort()
+                    disc += sum(prices[:pairs]) * (ppct / 100.0)
+        else:
+            unit_prices = []
+            for it in (items_list or []):
+                q = max(0, int(it.get('quantity') or 0))
+                up = max(0.0, float(it.get('unitPrice') or it.get('price') or 0))
+                if q > 0 and up > 0:
+                    unit_prices.extend([up] * min(q, 500))
+            pairs = len(unit_prices) // 2
+            if pairs > 0:
+                unit_prices.sort()
+                disc = sum(unit_prices[:pairs]) * (ppct / 100.0)
+        disc = round(disc, 2)
+        if disc <= 0:
+            return 0.0, ''
+        lbl_pct = int(ppct) if ppct.is_integer() else ppct
+        scope_txt = 'mismo prod./tonos' if pscope == 'same_product' else 'menor valor'
+        return disc, f"{label_prefix} 2ª Unid. -{lbl_pct}% ({scope_txt})"
+
+    if ptype == 'pct' and 0 < ppct <= 90:
+        disc = round(subtotal * (ppct / 100.0), 2)
+        lbl_pct = int(ppct) if ppct.is_integer() else ppct
+        return disc, f"{label_prefix} (-{lbl_pct}%)"
+    return 0.0, ''
+
+
 def compute_auto_store_promo(profile_row, items_list, subtotal: float):
     if not profile_row or subtotal <= 0:
         return 0.0, ''
     keys = profile_row.keys()
     ptype = str(profile_row['auto_promo_type'] or 'none').strip().lower() if 'auto_promo_type' in keys else 'none'
     ppct = float(profile_row['auto_promo_pct'] or 0) if 'auto_promo_pct' in keys else 0.0
-    if ptype in ('2x1', '3x2'):
-        group_n = 2 if ptype == '2x1' else 3
-        unit_prices = []
-        for it in (items_list or []):
-            q = max(0, int(it.get('quantity') or 0))
-            up = max(0.0, float(it.get('unitPrice') or 0))
-            if q > 0 and up > 0:
-                unit_prices.extend([up] * min(q, 500))
-        free_cnt = len(unit_prices) // group_n
-        if free_cnt <= 0:
-            return 0.0, ''
-        unit_prices.sort()
-        disc = round(sum(unit_prices[:free_cnt]), 2)
-        return disc, f"Promo {ptype.upper()} Automática"
-    if ptype == 'pct' and 0 < ppct <= 90:
-        disc = round(subtotal * (ppct / 100.0), 2)
-        lbl_pct = int(ppct) if ppct.is_integer() else ppct
-        return disc, f"Promo Tienda (-{lbl_pct}%)"
-    return 0.0, ''
+    pscope = str(profile_row['auto_promo_scope'] or 'cart_lowest').strip().lower() if 'auto_promo_scope' in keys else 'cart_lowest'
+    return compute_promo_discount(ptype, ppct, pscope, items_list, subtotal, label_prefix='Promo Tienda')
 
 
 def resolve_mp_currency(profile_row):
@@ -1567,20 +1640,36 @@ def find_active_coupon(profile_row, raw_code: str):
         coupons = json.loads(profile_row['coupons_json'] or '[]')
     except Exception:
         coupons = []
+    valid_types = ('pct', 'free_shipping', 'fixed', '2x1', '3x2', 'second_unit_pct', 'referral')
     for c in coupons:
         if str(c.get('code') or '').strip().upper() == code and c.get('active', True) is not False:
             ctype = str(c.get('type') or 'pct').strip().lower()
-            if ctype not in ('pct', 'free_shipping', 'fixed'):
+            if ctype not in valid_types:
                 ctype = 'pct'
             pct = float(c.get('pct') or 0)
             amt = float(c.get('amount') or 0)
             min_amt = round(max(0.0, float(c.get('min_amount') or 0)), 2)
-            if ctype == 'free_shipping':
-                return {'code': code, 'type': 'free_shipping', 'pct': 0.0, 'amount': 0.0, 'min_amount': min_amt}
+            scope = str(c.get('scope') or 'cart_lowest').strip().lower()
+            if scope not in ('cart_lowest', 'same_product'):
+                scope = 'cart_lowest'
+            ref_name = str(c.get('referrer_name') or '').strip()[:60]
+            uses_cnt = max(0, int(c.get('uses_count') or 0))
+            base = {'code': code, 'type': ctype, 'pct': 0.0, 'amount': 0.0, 'min_amount': min_amt, 'scope': scope, 'referrer_name': ref_name, 'uses_count': uses_cnt}
+            if ctype in ('free_shipping', '2x1', '3x2'):
+                return base
             if ctype == 'fixed' and amt > 0:
-                return {'code': code, 'type': 'fixed', 'pct': 0.0, 'amount': round(amt, 2), 'min_amount': min_amt}
+                base['amount'] = round(amt, 2)
+                return base
+            if ctype == 'second_unit_pct' and 0 < pct <= 100:
+                base['pct'] = pct
+                return base
+            if ctype == 'referral' and 0 <= pct <= 90:
+                base['pct'] = pct
+                return base
             if 0 < pct <= 90:
-                return {'code': code, 'type': 'pct', 'pct': pct, 'amount': 0.0, 'min_amount': min_amt}
+                base['type'] = 'pct'
+                base['pct'] = pct
+                return base
     return None
 
 
@@ -3807,7 +3896,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     raw_coupons = json.loads(profile['coupons_json'] or '[]')
                     has_coupons = any(
                         c.get('active', True) is not False and (
-                            str(c.get('type') or 'pct') == 'free_shipping'
+                            str(c.get('type') or 'pct') in ('free_shipping', '2x1', '3x2', 'referral')
                             or float(c.get('pct') or 0) > 0
                             or float(c.get('amount') or 0) > 0
                         )
@@ -3846,6 +3935,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'transfer_discount_pct': float(profile['transfer_discount_pct'] or 0),
                         'auto_promo_type': (profile['auto_promo_type'] or 'none') if 'auto_promo_type' in profile.keys() else 'none',
                         'auto_promo_pct': float(profile['auto_promo_pct'] or 0) if 'auto_promo_pct' in profile.keys() else 0.0,
+                        'auto_promo_scope': (profile['auto_promo_scope'] or 'cart_lowest') if 'auto_promo_scope' in profile.keys() else 'cart_lowest',
                         'wholesale_cart_min_qty': int(profile['wholesale_cart_min_qty'] or 0) if 'wholesale_cart_min_qty' in profile.keys() else 0,
                         'wholesale_cart_min_amount': float(profile['wholesale_cart_min_amount'] or 0) if 'wholesale_cart_min_amount' in profile.keys() else 0.0,
                         'has_coupons': has_coupons,
@@ -6227,8 +6317,10 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     after_auto = max(0.0, subtotal - discount_amount)
                     coupon_obj = find_active_coupon(profile, body.get('coupon_code') or '')
                     coupon_free_ship = False
+                    coupon_applied_code = ''
                     if coupon_obj and (float(coupon_obj.get('min_amount') or 0) <= 0 or after_auto >= float(coupon_obj.get('min_amount') or 0)):
                         ctype = coupon_obj.get('type') or 'pct'
+                        coupon_applied_code = coupon_obj['code']
                         if ctype == 'free_shipping':
                             coupon_free_ship = True
                             disc_parts.append(f"Cupón {coupon_obj['code']} (Envío Gratis)")
@@ -6236,6 +6328,21 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                             c_disc = round(min(after_auto, float(coupon_obj['amount'])), 2)
                             discount_amount = round(discount_amount + c_disc, 2)
                             disc_parts.append(f"Cupón {coupon_obj['code']} (-${int(c_disc)})")
+                        elif ctype in ('2x1', '3x2', 'second_unit_pct'):
+                            c_disc, c_lbl = compute_promo_discount(ctype, float(coupon_obj.get('pct') or 0), coupon_obj.get('scope') or 'cart_lowest', enriched_items, after_auto, label_prefix=f"Cupón {coupon_obj['code']}")
+                            if c_disc > 0:
+                                c_disc = round(min(after_auto, c_disc), 2)
+                                discount_amount = round(discount_amount + c_disc, 2)
+                                disc_parts.append(c_lbl)
+                        elif ctype == 'referral':
+                            rpct = float(coupon_obj.get('pct') or 0)
+                            rname = coupon_obj.get('referrer_name') or coupon_obj['code']
+                            if rpct > 0:
+                                c_disc = round(after_auto * (rpct / 100.0), 2)
+                                discount_amount = round(discount_amount + c_disc, 2)
+                                disc_parts.append(f"Referido {rname} (-{int(rpct) if rpct.is_integer() else rpct}%)")
+                            else:
+                                disc_parts.append(f"Referido {rname} ({coupon_obj['code']})")
                         elif float(coupon_obj.get('pct') or 0) > 0:
                             c_disc = round(after_auto * (coupon_obj['pct'] / 100.0), 2)
                             discount_amount = round(discount_amount + c_disc, 2)
@@ -6284,6 +6391,19 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         )
                     )
                     conn.execute('UPDATE store_profiles SET next_folio_number = ? WHERE user_id = ?', (folio_num + 1, owner['id']))
+                    if coupon_applied_code:
+                        try:
+                            cur_coupons = json.loads(profile['coupons_json'] or '[]')
+                            changed_c = False
+                            for cc in cur_coupons:
+                                if str(cc.get('code') or '').strip().upper() == coupon_applied_code:
+                                    cc['uses_count'] = int(cc.get('uses_count') or 0) + 1
+                                    changed_c = True
+                                    break
+                            if changed_c:
+                                conn.execute('UPDATE store_profiles SET coupons_json = ? WHERE user_id = ?', (json.dumps(cur_coupons, ensure_ascii=False), owner['id']))
+                        except Exception:
+                            pass
                     upsert_customer_record(conn, owner['id'], cname, cphone, caddr, 'Tienda Web', ccp, ccity, cprov, inc_order=True)
                     conn.execute(
                         'DELETE FROM abandoned_carts WHERE user_id = ? AND customer_phone = ?',
@@ -6922,9 +7042,12 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 if 'auto_promo_type' in body:
                     apt = str(body['auto_promo_type'] or 'none').strip().lower()
-                    body['auto_promo_type'] = apt if apt in ('none', '2x1', '3x2', 'pct') else 'none'
+                    body['auto_promo_type'] = apt if apt in ('none', '2x1', '3x2', 'second_unit_pct', 'pct') else 'none'
                 if 'auto_promo_pct' in body:
-                    body['auto_promo_pct'] = max(0.0, min(90.0, float(body['auto_promo_pct'] or 0)))
+                    body['auto_promo_pct'] = max(0.0, min(100.0, float(body['auto_promo_pct'] or 0)))
+                if 'auto_promo_scope' in body:
+                    aps = str(body['auto_promo_scope'] or 'cart_lowest').strip().lower()
+                    body['auto_promo_scope'] = aps if aps in ('cart_lowest', 'same_product') else 'cart_lowest'
                 if 'wholesale_cart_min_qty' in body:
                     body['wholesale_cart_min_qty'] = max(0, int(body['wholesale_cart_min_qty'] or 0))
                 if 'wholesale_cart_min_amount' in body:
@@ -6934,22 +7057,42 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 if 'coupons' in body and isinstance(body['coupons'], list):
                     clean_coupons = []
-                    for c in body['coupons'][:30]:
+                    valid_ctypes = ('pct', 'free_shipping', 'fixed', '2x1', '3x2', 'second_unit_pct', 'referral')
+                    for c in body['coupons'][:50]:
                         code_c = re.sub(r'[^A-Z0-9\-_]', '', str(c.get('code') or '').strip().upper())[:24]
                         ctype_c = str(c.get('type') or 'pct').strip().lower()
-                        if ctype_c not in ('pct', 'free_shipping', 'fixed'):
+                        if ctype_c not in valid_ctypes:
                             ctype_c = 'pct'
-                        pct_c = max(0.0, min(90.0, float(c.get('pct') or 0)))
+                        pct_c = max(0.0, min(100.0 if ctype_c == 'second_unit_pct' else 90.0, float(c.get('pct') or 0)))
                         amt_c = max(0.0, float(c.get('amount') or 0))
                         min_c = round(max(0.0, float(c.get('min_amount') or 0)), 2)
+                        scope_c = str(c.get('scope') or 'cart_lowest').strip().lower()
+                        if scope_c not in ('cart_lowest', 'same_product'):
+                            scope_c = 'cart_lowest'
+                        ref_c = str(c.get('referrer_name') or '').strip()[:60]
+                        uses_c = max(0, int(c.get('uses_count') or 0))
                         if not code_c:
                             continue
-                        if ctype_c == 'free_shipping':
-                            clean_coupons.append({'code': code_c, 'type': 'free_shipping', 'pct': 0, 'amount': 0, 'min_amount': min_c, 'active': bool(c.get('active', True))})
+                        entry = {
+                            'code': code_c, 'type': ctype_c, 'pct': 0, 'amount': 0,
+                            'min_amount': min_c, 'scope': scope_c, 'referrer_name': ref_c,
+                            'uses_count': uses_c, 'active': bool(c.get('active', True))
+                        }
+                        if ctype_c in ('free_shipping', '2x1', '3x2'):
+                            clean_coupons.append(entry)
                         elif ctype_c == 'fixed' and amt_c > 0:
-                            clean_coupons.append({'code': code_c, 'type': 'fixed', 'pct': 0, 'amount': round(amt_c, 2), 'min_amount': min_c, 'active': bool(c.get('active', True))})
+                            entry['amount'] = round(amt_c, 2)
+                            clean_coupons.append(entry)
+                        elif ctype_c == 'second_unit_pct' and pct_c > 0:
+                            entry['pct'] = pct_c
+                            clean_coupons.append(entry)
+                        elif ctype_c == 'referral':
+                            entry['pct'] = pct_c
+                            clean_coupons.append(entry)
                         elif pct_c > 0:
-                            clean_coupons.append({'code': code_c, 'type': 'pct', 'pct': pct_c, 'amount': 0, 'min_amount': min_c, 'active': bool(c.get('active', True))})
+                            entry['type'] = 'pct'
+                            entry['pct'] = pct_c
+                            clean_coupons.append(entry)
                     body['coupons_json'] = json.dumps(clean_coupons, ensure_ascii=False)
 
                 fields = [
@@ -6957,7 +7100,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'custom_color', 'business_mode', 'phone', 'address', 'origin_postal_code', 'origin_province',
                     'instagram', 'website', 'country_code', 'currency_code', 'currency_symbol',
                     'tax_label', 'tax_rate', 'bank_alias', 'bank_holder', 'external_pay_link',
-                    'cash_on_delivery', 'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct',
+                    'cash_on_delivery', 'transfer_discount_pct', 'auto_promo_type', 'auto_promo_pct', 'auto_promo_scope',
                     'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'wholesale_rules_json', 'unpaid_cancel_hours', 'coupons_json', 'categories_json',
                     'shipping_local_rate', 'shipping_regional_rate', 'shipping_patagonia_rate', 'shipping_flat_rate',
                     'shipping_branch_rate', 'free_shipping_min',

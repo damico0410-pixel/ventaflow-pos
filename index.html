@@ -381,6 +381,10 @@
           <i data-lucide="tag" class="w-4 h-4"></i>
           <span>Catálogo &amp; Ofertas</span>
         </button>
+        <button type="button" onclick="switchTab('promos')" id="dnav-btn-promos" class="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 flex items-center gap-2 transition-all">
+          <i data-lucide="ticket" class="w-4 h-4"></i>
+          <span>Promos &amp; Cupones</span>
+        </button>
         <button type="button" onclick="switchTab('audit')" id="dnav-btn-audit" class="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 flex items-center gap-2 transition-all">
           <i data-lucide="bar-chart-2" class="w-4 h-4"></i>
           <span>Resumen &amp; Ganancias</span>
@@ -1438,22 +1442,142 @@
         </details>
       </div>
 
+      <!-- ================= TAB: PROMOS, CUPONES Y REFERIDOS ================= -->
+      <div id="tab-promos" class="space-y-4 hidden text-xs">
+        <!-- BLOQUE 1: PROMOCIÓN AUTOMÁTICA EN TODA LA TIENDA -->
+        <div class="bg-white rounded-2xl p-4 sm:p-5 border border-purple-100 shadow-sm space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-black text-slate-800 flex items-center gap-1.5">⚡ Promoción Automática en toda la Tienda</h2>
+              <p class="text-[11px] text-slate-500 font-semibold mt-0.5">Se aplica sola en el carrito sin que el cliente escriba ningún código.</p>
+            </div>
+            <span id="promo-auto-active-badge" class="hidden px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700 text-[10px] font-black shrink-0">ACTIVA</span>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Tipo de promo automática</label>
+              <select id="promo-auto-type" onchange="onPromoAutoTypeChange()" class="w-full p-2.5 rounded-xl border border-purple-200 bg-purple-50/40 font-bold text-slate-800 outline-none">
+                <option value="none">Sin promo automática</option>
+                <option value="2x1">🔥 2x1 Automático (regala la de menor valor)</option>
+                <option value="3x2">🔥 3x2 Automático (llevá 3, pagá 2)</option>
+                <option value="second_unit_pct">✨ % OFF en la 2ª unidad</option>
+                <option value="pct">🏷️ % OFF general en toda la tienda</option>
+              </select>
+            </div>
+            <div id="promo-auto-pct-wrap" class="hidden">
+              <label id="promo-auto-pct-label" class="text-[10px] font-black text-slate-600 uppercase block mb-1">Porcentaje de descuento (%)</label>
+              <input id="promo-auto-pct" type="number" min="1" max="100" step="1" placeholder="Ej: 50" class="w-full p-2.5 rounded-xl border border-purple-200 bg-white font-black text-slate-800 outline-none">
+            </div>
+            <div id="promo-auto-scope-wrap" class="hidden">
+              <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">¿Cómo aplicar en el carrito?</label>
+              <select id="promo-auto-scope" class="w-full p-2.5 rounded-xl border border-purple-200 bg-white font-bold text-slate-800 outline-none">
+                <option value="cart_lowest">Menor valor en todo el carrito (cualquier producto)</option>
+                <option value="same_product">Mismo producto (incluye distintos tonos/variantes)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="promo-auto-guide-box" class="bg-purple-50/80 border border-purple-100 rounded-xl p-2.5 text-[11px] text-purple-900 font-semibold">
+            Elegí una promoción automática si querés que el descuento aparezca solo en la tienda online.
+          </div>
+
+          <button type="button" onclick="savePromosTabAutoPromo()" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-fuchsia-600 text-white font-black text-xs shadow-sm active:scale-95 transition-all">
+            💾 Guardar Promo Automática
+          </button>
+        </div>
+
+        <!-- BLOQUE 2: GENERADOR GUIADO DE CUPONES, CÓDIGOS PROMOCIONALES Y REFERIDOS -->
+        <div class="bg-white rounded-2xl p-4 sm:p-5 border border-fuchsia-100 shadow-sm space-y-3">
+          <div>
+            <h2 class="text-sm font-black text-slate-800 flex items-center gap-1.5">🎟️ Generador de Cupones, Códigos Promo y Referidos</h2>
+            <p class="text-[11px] text-slate-500 font-semibold mt-0.5">Creá códigos para que el cliente escriba en el casillero de cupón al finalizar su compra.</p>
+          </div>
+
+          <div id="promo-code-guide-box" class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-900 font-semibold leading-relaxed">
+            📋 <b>Qué rellenar:</b> Escribí el <b>Código</b> (ej: HOLA15) y el <b>% de descuento</b>. Opcional: compra mínima en $.
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div>
+              <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">1. Tipo de código</label>
+              <select id="promo-code-type" onchange="onPromoCodeTypeChange()" class="w-full p-2.5 rounded-xl border border-fuchsia-200 bg-fuchsia-50/40 font-bold text-slate-800 outline-none">
+                <option value="pct">🏷️ Cupón % OFF en toda la compra</option>
+                <option value="free_shipping">🚚 Cupón Envío Gratis</option>
+                <option value="fixed">💵 Cupón Monto Fijo ($ OFF)</option>
+                <option value="2x1">🔥 Código 2x1</option>
+                <option value="3x2">🔥 Código 3x2</option>
+                <option value="second_unit_pct">✨ Código % OFF en la 2ª unidad</option>
+                <option value="referral">🤝 Código de Referido / Influencer</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">2. Código que escribe el cliente</label>
+              <div class="flex gap-1.5">
+                <input id="promo-code-name" type="text" maxlength="24" placeholder="Ej: BIENVENIDA15" class="flex-1 p-2.5 rounded-xl border border-slate-200 bg-white font-black uppercase text-slate-800 outline-none focus:border-purple-400">
+                <button type="button" onclick="generateRandomPromoCode()" title="Generar código automático" class="px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-black text-[11px] shrink-0">🎲</button>
+              </div>
+            </div>
+
+            <div id="promo-code-val-wrap">
+              <label id="promo-code-val-label" class="text-[10px] font-black text-slate-600 uppercase block mb-1">3. Descuento (%)</label>
+              <input id="promo-code-val" type="number" min="1" max="100" step="1" placeholder="Ej: 15" class="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-black text-slate-800 outline-none focus:border-purple-400">
+            </div>
+
+            <div id="promo-code-scope-wrap" class="hidden">
+              <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Alcance del 2x1 / 2ª unidad</label>
+              <select id="promo-code-scope" class="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-bold text-slate-800 outline-none">
+                <option value="cart_lowest">Menor valor en todo el carrito</option>
+                <option value="same_product">Mismo producto (incl. distintos tonos)</option>
+              </select>
+            </div>
+
+            <div id="promo-code-referrer-wrap" class="hidden">
+              <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Nombre del Referidor / Influencer</label>
+              <input id="promo-code-referrer" type="text" maxlength="60" placeholder="Ej: CamilaMakeup" class="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-bold text-slate-800 outline-none focus:border-purple-400">
+            </div>
+
+            <div>
+              <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Compra mínima opcional ($)</label>
+              <input id="promo-code-min" type="number" min="0" step="100" placeholder="0 = sin mínimo" class="w-full p-2.5 rounded-xl border border-slate-200 bg-white font-bold text-slate-800 outline-none focus:border-purple-400">
+            </div>
+          </div>
+
+          <button type="button" onclick="createAndSavePromoCode()" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs shadow-sm active:scale-95 transition-all">
+            ➕ Crear y Activar Código en Tienda
+          </button>
+
+          <div class="pt-2 border-t border-slate-100">
+            <div class="flex items-center justify-between mb-2">
+              <h3 class="text-[11px] font-black text-slate-700 uppercase">Códigos Activos en tu Tienda</h3>
+              <span id="promo-codes-count" class="text-[10px] font-black text-purple-600">0 activos</span>
+            </div>
+            <div id="promo-codes-list" class="space-y-2"></div>
+          </div>
+        </div>
+      </div>
+
     </main>
 
     <!-- Bottom Navigation (Mobile) -->
-    <nav class="md:hidden fixed bottom-0 left-0 right-0 w-full h-16 bg-white/95 backdrop-blur-lg border-t border-purple-100 px-2 flex justify-around items-center text-center z-40 shadow-lg no-print">
+    <nav class="md:hidden fixed bottom-0 left-0 right-0 w-full h-16 bg-white/95 backdrop-blur-lg border-t border-purple-100 px-1 flex justify-around items-center text-center z-40 shadow-lg no-print">
       <button onclick="switchTab('sale')" id="nav-btn-sale" class="flex flex-col items-center gap-1 text-purple-600 flex-1 py-1">
         <i data-lucide="shopping-bag" class="w-5 h-5"></i>
         <span class="text-[9px] font-bold">Pedido</span>
       </button>
       <button onclick="switchTab('dispatches')" id="nav-btn-dispatches" class="relative flex flex-col items-center gap-1 text-slate-400 flex-1 py-1">
         <i data-lucide="truck" class="w-5 h-5"></i>
-        <span id="nav-dispatch-badge" class="hidden absolute top-0.5 right-3 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center">0</span>
+        <span id="nav-dispatch-badge" class="hidden absolute top-0.5 right-2 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[9px] font-black flex items-center justify-center">0</span>
         <span class="text-[9px] font-bold">Despachos</span>
       </button>
       <button onclick="switchTab('catalog')" id="nav-btn-catalog" class="flex flex-col items-center gap-1 text-slate-400 flex-1 py-1">
         <i data-lucide="tag" class="w-5 h-5"></i>
         <span class="text-[9px] font-semibold">Catálogo</span>
+      </button>
+      <button onclick="switchTab('promos')" id="nav-btn-promos" class="flex flex-col items-center gap-1 text-slate-400 flex-1 py-1">
+        <i data-lucide="ticket" class="w-5 h-5"></i>
+        <span class="text-[9px] font-semibold">Promos</span>
       </button>
       <button onclick="switchTab('audit')" id="nav-btn-audit" class="flex flex-col items-center gap-1 text-slate-400 flex-1 py-1">
         <i data-lucide="bar-chart-2" class="w-5 h-5"></i>
@@ -3300,8 +3424,10 @@
       // Role / Staff visibility rules
       document.getElementById('btn-open-admin').classList.toggle('hidden', currentUser.role !== 'admin');
       document.getElementById('mp-status-pill').classList.toggle('hidden', isStaff);
+      document.getElementById('nav-btn-promos')?.classList.toggle('hidden', isStaff);
       document.getElementById('nav-btn-audit').classList.toggle('hidden', isStaff);
       document.getElementById('nav-btn-settings').classList.toggle('hidden', isStaff);
+      document.getElementById('dnav-btn-promos')?.classList.toggle('hidden', isStaff);
       document.getElementById('dnav-btn-audit')?.classList.toggle('hidden', isStaff);
       document.getElementById('dnav-btn-settings')?.classList.toggle('hidden', isStaff);
       document.getElementById('btn-new-product')?.classList.toggle('hidden', isStaff);
@@ -8390,11 +8516,11 @@
     }
 
     function switchTab(tab) {
-      if (currentUser && currentUser.scope === 'staff' && (tab === 'audit' || tab === 'settings')) {
+      if (currentUser && currentUser.scope === 'staff' && (tab === 'promos' || tab === 'audit' || tab === 'settings')) {
         return;
       }
       state.activeTab = tab;
-      ['sale', 'dispatches', 'catalog', 'audit', 'settings'].forEach(t => {
+      ['sale', 'dispatches', 'catalog', 'promos', 'audit', 'settings'].forEach(t => {
         document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
         const b = document.getElementById(`nav-btn-${t}`);
         if (b) { b.classList.toggle('text-purple-600', t === tab); b.classList.toggle('text-slate-400', t !== tab); }
@@ -8407,9 +8533,244 @@
       });
       if (tab === 'dispatches') renderDispatchesList();
       if (tab === 'catalog') renderCatalogList();
+      if (tab === 'promos') renderPromosTab();
       if (tab === 'audit') renderAuditModule();
       if (tab === 'settings') populateSettingsFields();
       lucide.createIcons();
+    }
+
+    // ================= PESTAÑA PROMOS, CUPONES Y REFERIDOS (v17) =================
+    function onPromoAutoTypeChange() {
+      const t = document.getElementById('promo-auto-type')?.value || 'none';
+      const pctWrap = document.getElementById('promo-auto-pct-wrap');
+      const pctLbl = document.getElementById('promo-auto-pct-label');
+      const scopeWrap = document.getElementById('promo-auto-scope-wrap');
+      const guide = document.getElementById('promo-auto-guide-box');
+      if (pctWrap) pctWrap.classList.toggle('hidden', t !== 'pct' && t !== 'second_unit_pct');
+      if (scopeWrap) scopeWrap.classList.toggle('hidden', t !== '2x1' && t !== '3x2' && t !== 'second_unit_pct');
+      if (pctLbl) pctLbl.innerText = t === 'second_unit_pct' ? '% OFF en la 2ª unidad (ej: 50)' : '% OFF general en toda la tienda';
+      if (guide) {
+        const texts = {
+          none: 'Sin promo automática activa. Podés seguir usando cupones con código abajo.',
+          '2x1': '🔥 <b>2x1 Automático:</b> Cada 2 unidades en el carrito, se bonifica al 100% la unidad de <b>menor valor</b> (o del mismo producto/tonos si elegís esa opción).',
+          '3x2': '🔥 <b>3x2 Automático:</b> Cada 3 unidades en el carrito, la unidad de <b>menor valor</b> sale gratis automáticamente.',
+          second_unit_pct: '✨ <b>% OFF en la 2ª unidad:</b> Elegí el porcentaje (ej: 50% o 70%) y si aplica en <b>Mismo producto (incluye distintos tonos/variantes)</b> o en el <b>Menor valor de todo el carrito</b>.',
+          pct: '🏷️ <b>% OFF General:</b> Aplica ese porcentaje de descuento directo a todo el carrito automáticamente.'
+        };
+        guide.innerHTML = texts[t] || texts.none;
+      }
+    }
+
+    function onPromoCodeTypeChange() {
+      const t = document.getElementById('promo-code-type')?.value || 'pct';
+      const valWrap = document.getElementById('promo-code-val-wrap');
+      const valLbl = document.getElementById('promo-code-val-label');
+      const valInp = document.getElementById('promo-code-val');
+      const scopeWrap = document.getElementById('promo-code-scope-wrap');
+      const refWrap = document.getElementById('promo-code-referrer-wrap');
+      const guide = document.getElementById('promo-code-guide-box');
+
+      const needsVal = ['pct', 'fixed', 'second_unit_pct', 'referral'].includes(t);
+      if (valWrap) valWrap.classList.toggle('hidden', !needsVal);
+      if (scopeWrap) scopeWrap.classList.toggle('hidden', !['2x1', '3x2', 'second_unit_pct'].includes(t));
+      if (refWrap) refWrap.classList.toggle('hidden', t !== 'referral');
+
+      if (t === 'fixed') {
+        if (valLbl) valLbl.innerText = '3. Monto fijo de descuento ($)';
+        if (valInp) { valInp.max = '9999999'; valInp.placeholder = 'Ej: 3000'; }
+      } else if (t === 'second_unit_pct') {
+        if (valLbl) valLbl.innerText = '3. % OFF en la 2ª unidad';
+        if (valInp) { valInp.max = '100'; valInp.placeholder = 'Ej: 50'; }
+      } else if (t === 'referral') {
+        if (valLbl) valLbl.innerText = '3. % OFF para quien use el referido (0 a 90)';
+        if (valInp) { valInp.max = '90'; valInp.placeholder = 'Ej: 10'; }
+      } else {
+        if (valLbl) valLbl.innerText = '3. Descuento (%)';
+        if (valInp) { valInp.max = '90'; valInp.placeholder = 'Ej: 15'; }
+      }
+
+      const guides = {
+        pct: '📋 <b>Qué rellenar:</b> Escribí el <b>Código</b> (ej: HOLA15) y el <b>% de descuento</b>. Opcional: compra mínima en $.',
+        free_shipping: '📋 <b>Qué rellenar:</b> Solo escribí el <b>Código</b> (ej: ENVIOGRATIS). Opcional: compra mínima en $. El envío pasará a $0.',
+        fixed: '📋 <b>Qué rellenar:</b> Escribí el <b>Código</b> (ej: REGALO3000) y el <b>Monto fijo en $</b> a descontar del carrito.',
+        '2x1': '📋 <b>Qué rellenar:</b> Escribí el <b>Código</b> (ej: PROMO2X1) y elegí el <b>Alcance</b> (menor valor en carrito o mismo producto/tonos).',
+        '3x2': '📋 <b>Qué rellenar:</b> Escribí el <b>Código</b> (ej: PROMO3X2) y elegí el <b>Alcance</b> (menor valor en carrito o mismo producto/tonos).',
+        second_unit_pct: '📋 <b>Qué rellenar:</b> Escribí el <b>Código</b> (ej: 2DA50), el <b>% OFF en la 2ª unidad</b> (ej: 50) y si aplica al <b>mismo producto (incluso distintos tonos)</b> o al <b>menor valor del carrito</b>.',
+        referral: '📋 <b>Qué rellenar:</b> Escribí el <b>Código</b> (ej: CAMI10), el <b>% OFF</b> para el comprador y el <b>Nombre del Referidor/Influencer</b>. Contaremos automáticamente cuántas ventas trae!'
+      };
+      if (guide) guide.innerHTML = guides[t] || guides.pct;
+    }
+
+    function generateRandomPromoCode() {
+      const t = document.getElementById('promo-code-type')?.value || 'pct';
+      const prefixMap = { pct: 'OFF', free_shipping: 'ENVIO', fixed: 'BONO', '2x1': 'DOSXUNO', '3x2': 'TRESXDOS', second_unit_pct: 'SEGUNDA', referral: 'REF' };
+      const pre = prefixMap[t] || 'PROMO';
+      const rand = Math.random().toString(36).substring(2, 6).toUpperCase();
+      const inp = document.getElementById('promo-code-name');
+      if (inp) inp.value = pre + rand;
+    }
+
+    function renderPromosTab() {
+      const p = state.profile || {};
+      const autoTypeEl = document.getElementById('promo-auto-type');
+      const autoPctEl = document.getElementById('promo-auto-pct');
+      const autoScopeEl = document.getElementById('promo-auto-scope');
+      const badge = document.getElementById('promo-auto-active-badge');
+      if (autoTypeEl) autoTypeEl.value = p.auto_promo_type || 'none';
+      if (autoPctEl) autoPctEl.value = Number(p.auto_promo_pct || 0) || '';
+      if (autoScopeEl) autoScopeEl.value = p.auto_promo_scope || 'cart_lowest';
+      if (badge) badge.classList.toggle('hidden', !p.auto_promo_type || p.auto_promo_type === 'none');
+      onPromoAutoTypeChange();
+      onPromoCodeTypeChange();
+
+      let coupons = [];
+      try { coupons = JSON.parse(p.coupons_json || '[]'); } catch { coupons = []; }
+      if (!Array.isArray(coupons)) coupons = [];
+      const countEl = document.getElementById('promo-codes-count');
+      if (countEl) countEl.innerText = `${coupons.length} activo${coupons.length === 1 ? '' : 's'}`;
+      const listEl = document.getElementById('promo-codes-list');
+      if (!listEl) return;
+      if (!coupons.length) {
+        listEl.innerHTML = '<div class="text-center py-6 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400 font-semibold">Todavía no creaste códigos promocionales, cupones ni referidos.</div>';
+        return;
+      }
+      const sym = getCurrencySymbol();
+      listEl.innerHTML = coupons.map((c, idx) => {
+        const ct = c.type || 'pct';
+        let badgeTxt = `-${c.pct}% OFF`;
+        let badgeCls = 'bg-purple-100 text-purple-700';
+        if (ct === 'free_shipping') { badgeTxt = '🚚 ENVÍO GRATIS'; badgeCls = 'bg-emerald-100 text-emerald-700'; }
+        else if (ct === 'fixed') { badgeTxt = `💵 -${sym} ${Number(c.amount || 0).toLocaleString('es-AR')}`; badgeCls = 'bg-sky-100 text-sky-700'; }
+        else if (ct === '2x1') { badgeTxt = '🔥 2x1'; badgeCls = 'bg-rose-100 text-rose-700'; }
+        else if (ct === '3x2') { badgeTxt = '🔥 3x2'; badgeCls = 'bg-rose-100 text-rose-700'; }
+        else if (ct === 'second_unit_pct') { badgeTxt = `✨ 2ª UNID -${c.pct}%`; badgeCls = 'bg-fuchsia-100 text-fuchsia-700'; }
+        else if (ct === 'referral') { badgeTxt = `🤝 REFERIDO${Number(c.pct || 0) > 0 ? ' -' + c.pct + '%' : ''}`; badgeCls = 'bg-amber-100 text-amber-800'; }
+
+        const scopeTxt = ['2x1', '3x2', 'second_unit_pct'].includes(ct)
+          ? (c.scope === 'same_product' ? 'Mismo prod./tonos' : 'Menor valor carrito')
+          : '';
+        const refTxt = ct === 'referral' && c.referrer_name ? `Por: ${escHtml(c.referrer_name)}` : '';
+        const minTxt = Number(c.min_amount || 0) > 0 ? `Mín. ${sym} ${Number(c.min_amount).toLocaleString('es-AR')}` : 'Sin mínimo';
+        const usesTxt = `${Number(c.uses_count || 0)} uso${Number(c.uses_count || 0) === 1 ? '' : 's'}`;
+
+        return `
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="font-mono font-black text-sm text-slate-900">${escHtml(c.code)}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${badgeCls}">${badgeTxt}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200 text-slate-600">📊 ${usesTxt}</span>
+              </div>
+              <div class="text-[10px] text-slate-500 font-semibold mt-1 flex flex-wrap gap-2">
+                <span>${minTxt}</span>
+                ${scopeTxt ? `<span>· 🎯 ${scopeTxt}</span>` : ''}
+                ${refTxt ? `<span>· 👤 ${refTxt}</span>` : ''}
+              </div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick="copyPromoCode('${escHtml(c.code)}')" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold text-[10px]">📋 Copiar</button>
+              <button type="button" onclick="sharePromoCodeWhatsApp('${escHtml(c.code)}', '${escHtml(badgeTxt)}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 font-bold text-[10px]">📲 Compartir</button>
+              <button type="button" onclick="deletePromoCodeFromTab(${idx})" class="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 font-bold text-[10px]">🗑️</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function savePromosTabAutoPromo() {
+      const auto_promo_type = document.getElementById('promo-auto-type')?.value || 'none';
+      const auto_promo_pct = Number(document.getElementById('promo-auto-pct')?.value || 0);
+      const auto_promo_scope = document.getElementById('promo-auto-scope')?.value || 'cart_lowest';
+      if ((auto_promo_type === 'pct' || auto_promo_type === 'second_unit_pct') && (auto_promo_pct <= 0 || auto_promo_pct > 100)) {
+        return showToast('Ingresá un porcentaje válido (1 a 100)', 'error');
+      }
+      try {
+        const res = await api('/api/store/profile', {
+          method: 'PUT',
+          body: JSON.stringify({ auto_promo_type, auto_promo_pct, auto_promo_scope })
+        });
+        if (res.profile) state.profile = res.profile;
+        renderPromosTab();
+        showToast('✅ Promoción automática guardada en tu tienda');
+      } catch (err) {
+        showToast(err.message || 'Error guardando promo', 'error');
+      }
+    }
+
+    async function createAndSavePromoCode() {
+      const type = document.getElementById('promo-code-type')?.value || 'pct';
+      const code = (document.getElementById('promo-code-name')?.value || '').trim().toUpperCase().replace(/[^A-Z0-9\-_]/g, '').slice(0, 24);
+      const val = Number(document.getElementById('promo-code-val')?.value || 0);
+      const scope = document.getElementById('promo-code-scope')?.value || 'cart_lowest';
+      const referrer_name = (document.getElementById('promo-code-referrer')?.value || '').trim().slice(0, 60);
+      const min_amount = Math.max(0, Number(document.getElementById('promo-code-min')?.value || 0));
+
+      if (!code) return showToast('Escribí un código primero (ej: PROMO15)', 'error');
+      if (type === 'pct' && (val <= 0 || val > 90)) return showToast('Ingresá un porcentaje entre 1% y 90%', 'error');
+      if (type === 'second_unit_pct' && (val <= 0 || val > 100)) return showToast('Ingresá un porcentaje entre 1% y 100% para la 2ª unidad', 'error');
+      if (type === 'fixed' && val <= 0) return showToast('Ingresá un monto fijo mayor a 0', 'error');
+      if (type === 'referral' && (val < 0 || val > 90)) return showToast('El % de referido debe ser entre 0 y 90', 'error');
+
+      let coupons = [];
+      try { coupons = JSON.parse(state.profile?.coupons_json || '[]'); } catch { coupons = []; }
+      if (!Array.isArray(coupons)) coupons = [];
+      const existingIdx = coupons.findIndex(c => String(c.code || '').toUpperCase() === code);
+      const entry = {
+        code, type,
+        pct: ['pct', 'second_unit_pct', 'referral'].includes(type) ? val : 0,
+        amount: type === 'fixed' ? val : 0,
+        min_amount, scope, referrer_name,
+        uses_count: existingIdx >= 0 ? Number(coupons[existingIdx].uses_count || 0) : 0,
+        active: true
+      };
+      if (existingIdx >= 0) coupons[existingIdx] = entry;
+      else coupons.unshift(entry);
+
+      try {
+        const res = await api('/api/store/profile', {
+          method: 'PUT',
+          body: JSON.stringify({ coupons })
+        });
+        if (res.profile) state.profile = res.profile;
+        document.getElementById('promo-code-name').value = '';
+        document.getElementById('promo-code-val').value = '';
+        document.getElementById('promo-code-min').value = '';
+        if (document.getElementById('promo-code-referrer')) document.getElementById('promo-code-referrer').value = '';
+        renderPromosTab();
+        showToast(`🎟️ Código ${code} activado en tu tienda`);
+      } catch (err) {
+        showToast(err.message || 'No se pudo guardar el código', 'error');
+      }
+    }
+
+    async function deletePromoCodeFromTab(idx) {
+      let coupons = [];
+      try { coupons = JSON.parse(state.profile?.coupons_json || '[]'); } catch { coupons = []; }
+      if (!Array.isArray(coupons) || idx < 0 || idx >= coupons.length) return;
+      const removed = coupons[idx]?.code || '';
+      coupons.splice(idx, 1);
+      try {
+        const res = await api('/api/store/profile', {
+          method: 'PUT',
+          body: JSON.stringify({ coupons })
+        });
+        if (res.profile) state.profile = res.profile;
+        renderPromosTab();
+        showToast(`🗑️ Código ${removed} eliminado`);
+      } catch (err) {
+        showToast(err.message || 'Error eliminando código', 'error');
+      }
+    }
+
+    function copyPromoCode(code) {
+      navigator.clipboard?.writeText(code).catch(() => {});
+      showToast(`📋 Código ${code} copiado`);
+    }
+
+    function sharePromoCodeWhatsApp(code, label) {
+      const storeUrl = state.profile?.slug ? `${location.origin}/tienda/${state.profile.slug}` : location.origin;
+      const txt = `🎉 ¡Tenés un beneficio en *${state.profile?.name || 'nuestra tienda'}*!\nUsá el código *${code}* (${label}) al finalizar tu compra acá:\n${storeUrl}`;
+      window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank');
     }
 
     let deferredInstallPrompt = null;

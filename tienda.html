@@ -772,6 +772,7 @@
         const promoParts = [];
         if (store.auto_promo_type === '2x1') promoParts.push('PROMO 2x1 AUTOMÁTICA EN EL CARRITO');
         else if (store.auto_promo_type === '3x2') promoParts.push('PROMO 3x2 AUTOMÁTICA EN EL CARRITO');
+        else if (store.auto_promo_type === 'second_unit_pct' && Number(store.auto_promo_pct) > 0) promoParts.push(`-${Number(store.auto_promo_pct)}% EN LA 2ª UNIDAD${store.auto_promo_scope === 'same_product' ? ' (MISMO PROD. / TONOS)' : ''}`);
         else if (store.auto_promo_type === 'pct' && Number(store.auto_promo_pct) > 0) promoParts.push(`-${Number(store.auto_promo_pct)}% OFF AUTOMÁTICO EN TODA LA TIENDA`);
         if (Number(store.free_shipping_min) > 0) promoParts.push(`Envío gratis superando ${fmt(store.free_shipping_min)}`);
         else if (Number(store.shipping_branch_rate) > 0) promoParts.push(`Envíos a Sucursal Correo Argentino (${fmt(store.shipping_branch_rate)}) y Domicilio`);
@@ -900,6 +901,12 @@
             msgEl.innerText = `🚚 Cupón ${appliedCoupon.code} activado: ¡ENVÍO GRATIS en toda tu compra!`;
           } else if (ctype === 'fixed') {
             msgEl.innerText = `🎉 Cupón ${appliedCoupon.code} activado: -${fmt(appliedCoupon.amount)} de descuento`;
+          } else if (ctype === '2x1' || ctype === '3x2') {
+            msgEl.innerText = `🔥 Código ${appliedCoupon.code} activado: Promo ${ctype.toUpperCase()} (${appliedCoupon.scope === 'same_product' ? 'mismo producto/tonos' : 'menor valor en carrito'})`;
+          } else if (ctype === 'second_unit_pct') {
+            msgEl.innerText = `✨ Código ${appliedCoupon.code} activado: -${appliedCoupon.pct}% en la 2ª unidad (${appliedCoupon.scope === 'same_product' ? 'mismo producto/tonos' : 'menor valor'})`;
+          } else if (ctype === 'referral') {
+            msgEl.innerText = `🤝 Código referido ${appliedCoupon.code}${appliedCoupon.referrer_name ? ' (' + appliedCoupon.referrer_name + ')' : ''} activado${Number(appliedCoupon.pct) > 0 ? ': -' + appliedCoupon.pct + '% OFF' : ''}`;
           } else {
             msgEl.innerText = `🎉 Cupón ${appliedCoupon.code} activado: -${appliedCoupon.pct}% de descuento`;
           }
@@ -1231,7 +1238,7 @@
         const autoType = String(store?.auto_promo_type || 'none').toLowerCase();
         const autoPct = Number(store?.auto_promo_pct || 0);
         const autoPromoTag = !out
-          ? (autoType === '2x1' ? '2x1' : (autoType === '3x2' ? '3x2' : (autoType === 'pct' && autoPct > 0 ? `-${autoPct}% PROMO` : '')))
+          ? (autoType === '2x1' ? '2x1' : (autoType === '3x2' ? '3x2' : (autoType === 'second_unit_pct' && autoPct > 0 ? `2ª UNID -${autoPct}%` : (autoType === 'pct' && autoPct > 0 ? `-${autoPct}% PROMO` : ''))))
           : '';
         const safeId = esc(p.id);
         const imgSrc = p.media_url || p.image_url || '';
@@ -1827,35 +1834,101 @@
       return flat;
     }
 
+    function computeClientPromoDiscount(ptype, ppct, pscope, baseSubtotal) {
+      const t = String(ptype || 'none').toLowerCase();
+      const scope = String(pscope || 'cart_lowest').toLowerCase() === 'same_product' ? 'same_product' : 'cart_lowest';
+      const pct = Number(ppct || 0);
+      if (baseSubtotal <= 0 || t === 'none') return 0;
+
+      if (t === '2x1' || t === '3x2') {
+        const gN = t === '2x1' ? 2 : 3;
+        let pDisc = 0;
+        if (scope === 'same_product') {
+          const groups = {};
+          cart.forEach(i => {
+            const key = String(i.product_id || i.name || '');
+            const up = getEffectiveUnitPrice(i);
+            if (!groups[key]) groups[key] = [];
+            for (let k = 0; k < i.quantity; k++) groups[key].push(up);
+          });
+          Object.values(groups).forEach(arr => {
+            const freeCnt = Math.floor(arr.length / gN);
+            if (freeCnt > 0) {
+              arr.sort((a, b) => a - b);
+              pDisc += arr.slice(0, freeCnt).reduce((s, x) => s + x, 0);
+            }
+          });
+        } else {
+          const unitArr = [];
+          cart.forEach(i => {
+            const up = getEffectiveUnitPrice(i);
+            for (let k = 0; k < i.quantity; k++) unitArr.push(up);
+          });
+          const freeCnt = Math.floor(unitArr.length / gN);
+          if (freeCnt > 0) {
+            unitArr.sort((a, b) => a - b);
+            pDisc = unitArr.slice(0, freeCnt).reduce((s, x) => s + x, 0);
+          }
+        }
+        return Math.round(pDisc * 100) / 100;
+      }
+
+      if (t === 'second_unit_pct' && pct > 0 && pct <= 100) {
+        let pDisc = 0;
+        if (scope === 'same_product') {
+          const groups = {};
+          cart.forEach(i => {
+            const key = String(i.product_id || i.name || '');
+            const up = getEffectiveUnitPrice(i);
+            if (!groups[key]) groups[key] = [];
+            for (let k = 0; k < i.quantity; k++) groups[key].push(up);
+          });
+          Object.values(groups).forEach(arr => {
+            const pairs = Math.floor(arr.length / 2);
+            if (pairs > 0) {
+              arr.sort((a, b) => a - b);
+              pDisc += arr.slice(0, pairs).reduce((s, x) => s + x, 0) * (pct / 100);
+            }
+          });
+        } else {
+          const unitArr = [];
+          cart.forEach(i => {
+            const up = getEffectiveUnitPrice(i);
+            for (let k = 0; k < i.quantity; k++) unitArr.push(up);
+          });
+          const pairs = Math.floor(unitArr.length / 2);
+          if (pairs > 0) {
+            unitArr.sort((a, b) => a - b);
+            pDisc = unitArr.slice(0, pairs).reduce((s, x) => s + x, 0) * (pct / 100);
+          }
+        }
+        return Math.round(pDisc * 100) / 100;
+      }
+
+      if (t === 'pct' && pct > 0 && pct <= 90) {
+        return Math.round(baseSubtotal * (pct / 100) * 100) / 100;
+      }
+      return 0;
+    }
+
     function computeTotals() {
       const subtotal = cart.reduce((s, i) => s + getEffectiveUnitPrice(i) * i.quantity, 0);
       let disc = 0;
       const discParts = [];
 
-      // 1. Promo Automática de Tienda (2x1, 3x2 o % general)
+      // 1. Promo Automática de Tienda (2x1, 3x2, 2ª unidad % OFF o % general)
       const autoType = String(store?.auto_promo_type || 'none').toLowerCase();
       const autoPct = Number(store?.auto_promo_pct || 0);
-      if (subtotal > 0 && (autoType === '2x1' || autoType === '3x2')) {
-        const gN = autoType === '2x1' ? 2 : 3;
-        const unitArr = [];
-        cart.forEach(i => {
-          const up = getEffectiveUnitPrice(i);
-          for (let k = 0; k < i.quantity; k++) unitArr.push(up);
-        });
-        const freeCnt = Math.floor(unitArr.length / gN);
-        if (freeCnt > 0) {
-          unitArr.sort((a, b) => a - b);
-          const pDisc = Math.round(unitArr.slice(0, freeCnt).reduce((s, x) => s + x, 0) * 100) / 100;
-          disc += pDisc;
-          discParts.push(`Promo ${autoType.toUpperCase()}`);
-        }
-      } else if (subtotal > 0 && autoType === 'pct' && autoPct > 0 && autoPct <= 90) {
-        const pDisc = Math.round(subtotal * (autoPct / 100) * 100) / 100;
-        disc += pDisc;
-        discParts.push(`Promo -${autoPct}%`);
+      const autoScope = String(store?.auto_promo_scope || 'cart_lowest').toLowerCase();
+      const autoDisc = computeClientPromoDiscount(autoType, autoPct, autoScope, subtotal);
+      if (autoDisc > 0) {
+        disc = Math.round((disc + autoDisc) * 100) / 100;
+        if (autoType === 'second_unit_pct') discParts.push(`2ª Unid. -${autoPct}%`);
+        else if (autoType === 'pct') discParts.push(`Promo -${autoPct}%`);
+        else discParts.push(`Promo ${autoType.toUpperCase()}`);
       }
 
-      // 2. Código Promocional / Cupón (% OFF, Monto Fijo o Envío Gratis, respetando monto mínimo)
+      // 2. Código Promocional / Cupón / Referido
       const afterAuto = Math.max(0, subtotal - disc);
       let couponFreeShip = false;
       if (appliedCoupon) {
@@ -1876,6 +1949,19 @@
             const cAmt = Math.round(Math.min(afterAuto, Number(appliedCoupon.amount)) * 100) / 100;
             disc = Math.round((disc + cAmt) * 100) / 100;
             discParts.push(`Cupón ${appliedCoupon.code}`);
+          } else if (ctype === '2x1' || ctype === '3x2' || ctype === 'second_unit_pct') {
+            const cAmt = Math.min(afterAuto, computeClientPromoDiscount(ctype, appliedCoupon.pct, appliedCoupon.scope, afterAuto));
+            if (cAmt > 0) {
+              disc = Math.round((disc + cAmt) * 100) / 100;
+              discParts.push(ctype === 'second_unit_pct' ? `Cupón ${appliedCoupon.code} (2ª Unid -${appliedCoupon.pct}%)` : `Cupón ${appliedCoupon.code} (${ctype.toUpperCase()})`);
+            }
+          } else if (ctype === 'referral') {
+            const rpct = Number(appliedCoupon.pct || 0);
+            if (rpct > 0) {
+              const cAmt = Math.round(afterAuto * (rpct / 100) * 100) / 100;
+              disc = Math.round((disc + cAmt) * 100) / 100;
+            }
+            discParts.push(`Referido ${appliedCoupon.referrer_name || appliedCoupon.code}`);
           } else if (Number(appliedCoupon.pct) > 0) {
             const cAmt = Math.round(afterAuto * (Number(appliedCoupon.pct) / 100) * 100) / 100;
             disc = Math.round((disc + cAmt) * 100) / 100;
