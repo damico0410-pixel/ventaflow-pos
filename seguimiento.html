@@ -447,6 +447,8 @@
               <span id="ord-total" class="font-black text-2xl st-text">$ 0</span>
             </div>
 
+            <div id="ord-payment-summary-box" class="bg-slate-50 rounded-2xl p-3.5 border border-slate-200/80 space-y-1.5 text-xs"></div>
+
             <p id="store-footer-note" class="hidden text-xs italic text-slate-500 text-center pt-3 border-t border-dashed border-slate-200"></p>
             <p id="store-contact" class="text-[11px] text-slate-400 text-center"></p>
           </section>
@@ -1177,12 +1179,37 @@
         const extras = [];
         extras.push(`<div class="flex justify-between"><span>Subtotal productos</span><span class="font-semibold">${esc(fmt(o.subtotal))}</span></div>`);
         if (Number(o.discount_amount) > 0) extras.push(`<div class="flex justify-between text-rose-600 font-bold"><span>${esc(o.discount_label || 'Descuento')}</span><span>-${esc(fmt(o.discount_amount))}</span></div>`);
-        if (Number(o.shipping_cost) > 0) extras.push(`<div class="flex justify-between"><span>Costo de envío</span><span class="font-semibold">${esc(fmt(o.shipping_cost))}</span></div>`);
-        else if (o.delivery_method !== 'pickup') extras.push(`<div class="flex justify-between text-emerald-700 font-bold"><span>Envío</span><span>¡GRATIS!</span></div>`);
+        const dMethod = o.delivery_method || 'delivery';
+        const cpProv = [o.customer_postal_code ? `CP ${o.customer_postal_code}` : '', o.customer_province || ''].filter(Boolean).join(' · ');
+        let shipLbl = dMethod === 'pickup'
+          ? 'Retiro en Local'
+          : (dMethod === 'branch' ? `Envío Sucursal Correo${o.branch_name ? ' (' + o.branch_name + ')' : ''}` : 'Envío a Domicilio');
+        if (cpProv && dMethod !== 'pickup') shipLbl += ` (${cpProv})`;
+        if (Number(o.shipping_cost) > 0) extras.push(`<div class="flex justify-between gap-2"><span>${esc(shipLbl)}</span><span class="font-semibold shrink-0">${esc(fmt(o.shipping_cost))}</span></div>`);
+        else if (dMethod === 'pickup') extras.push(`<div class="flex justify-between text-emerald-700 font-bold"><span>Retiro en Local</span><span>Sin cargo</span></div>`);
+        else extras.push(`<div class="flex justify-between text-emerald-700 font-bold gap-2"><span>${esc(shipLbl)}</span><span class="shrink-0">¡GRATIS!</span></div>`);
         if (Number(o.tax_amount) > 0) extras.push(`<div class="flex justify-between"><span>${esc(s.tax_label || 'Impuestos')}</span><span class="font-semibold">${esc(fmt(o.tax_amount))}</span></div>`);
         document.getElementById('ord-extra-rows').innerHTML = extras.join('');
         document.getElementById('ord-total').innerText = fmt(o.total);
         document.getElementById('unpaid-total-pill').innerText = fmt(o.total);
+
+        const paySummaryBox = document.getElementById('ord-payment-summary-box');
+        if (paySummaryBox) {
+          const pmMap = { mercadopago: 'Mercado Pago', transfer: 'Transferencia Bancaria', cash: 'Efectivo', external_link: 'Link de Pago' };
+          const pmText = pmMap[o.payment_method] || o.payment_method || 'Mercado Pago';
+          const isPaidNow = o.payment_status === 'paid';
+          const refText = o.mp_payment_id ? `MP #${o.mp_payment_id}` : (o.transfer_reference || '');
+          paySummaryBox.innerHTML = `
+            <div class="flex justify-between text-slate-600"><span>Medio de pago</span><span class="font-extrabold text-slate-900">${esc(pmText)}</span></div>
+            <div class="flex justify-between text-slate-600"><span>Estado</span><span class="font-extrabold ${isPaidNow ? 'text-emerald-700' : 'text-amber-700'}">${isPaidNow ? '✅ ABONADO CONFIRMADO' : '⏳ PENDIENTE DE ABONO'}</span></div>
+            ${refText ? `<div class="flex justify-between text-slate-500"><span>Operación / Ref.</span><span class="font-mono font-bold text-slate-700">${esc(refText)}</span></div>` : ''}
+            <div class="flex justify-between pt-1.5 border-t border-slate-200 font-extrabold ${isPaidNow ? 'text-emerald-800' : 'text-amber-800'}">
+              <span>${isPaidNow ? 'Monto abonado' : 'Saldo a abonar'}</span>
+              <span>${esc(fmt(o.total))}</span>
+            </div>
+            ${o.carrier_tracking_number ? `<div class="flex justify-between pt-1 border-t border-slate-200 text-sky-800 font-bold"><span>Guía ${esc(o.carrier_name || 'Correo Argentino')}</span><span class="font-mono">${esc(o.carrier_tracking_number)}</span></div>` : ''}
+          `;
+        }
 
         // Action-First Payment Options
         currentMpLink = o.mp_payment_link || '';

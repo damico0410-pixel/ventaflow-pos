@@ -1692,20 +1692,46 @@
           <!-- Totales & Estado -->
           <div class="pt-3 border-t-2 border-slate-100 space-y-2 text-xs">
             <div class="flex justify-between text-slate-500 text-[11px]">
-              <span>Subtotal</span>
+              <span>Subtotal productos</span>
               <span id="receipt-subtotal" class="font-semibold text-slate-700">$ 0</span>
             </div>
             <div class="flex justify-between text-fuchsia-600 text-[11px] font-bold hidden" id="receipt-discount-row">
               <span id="receipt-discount-label">Descuento</span>
               <span id="receipt-discount-amount">-$ 0</span>
             </div>
+            <div class="flex justify-between text-slate-600 text-[11px]" id="receipt-shipping-row">
+              <span id="receipt-shipping-label">Envío</span>
+              <span id="receipt-shipping-amount" class="font-bold text-slate-800">$ 0</span>
+            </div>
+            <div class="flex justify-between text-slate-500 text-[11px] hidden" id="receipt-tax-row">
+              <span id="receipt-tax-label">Impuestos</span>
+              <span id="receipt-tax-amount" class="font-semibold text-slate-700">$ 0</span>
+            </div>
             <div class="flex justify-between items-center bg-purple-50/70 px-3.5 py-2.5 rounded-2xl border border-purple-100">
               <span class="font-extrabold text-sm font-serif text-slate-900">TOTAL</span>
               <span id="receipt-total" class="text-xl font-black text-purple-800">$ 0</span>
             </div>
-            <div class="flex justify-between items-center text-[11px] text-slate-500 pt-0.5">
-              <span>Estado del Abono:</span>
-              <span id="receipt-payment-badge" class="font-bold px-2.5 py-0.5 rounded-full"></span>
+            <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-100 space-y-1 text-[11px]">
+              <div class="flex justify-between items-center text-slate-600">
+                <span>Medio de Pago:</span>
+                <span id="receipt-payment-method" class="font-extrabold text-slate-800">Mercado Pago</span>
+              </div>
+              <div class="flex justify-between items-center text-slate-600">
+                <span>Estado del Abono:</span>
+                <span id="receipt-payment-badge" class="font-bold px-2.5 py-0.5 rounded-full"></span>
+              </div>
+              <div id="receipt-payment-ref-row" class="hidden flex justify-between items-center text-slate-500 text-[10px]">
+                <span>Comprobante / Op.:</span>
+                <span id="receipt-payment-ref" class="font-mono font-bold text-slate-700"></span>
+              </div>
+              <div id="receipt-paid-balance-row" class="flex justify-between items-center text-slate-700 font-bold pt-1 border-t border-slate-200/70">
+                <span id="receipt-paid-balance-label">Monto Abonado:</span>
+                <span id="receipt-paid-balance-amount">$ 0</span>
+              </div>
+            </div>
+            <div id="receipt-carrier-box" class="hidden bg-sky-50/80 rounded-xl p-2.5 border border-sky-200 text-[10px] text-sky-950 space-y-0.5">
+              <div class="font-extrabold uppercase tracking-wider text-sky-700">🚚 Envío &amp; Seguimiento</div>
+              <div id="receipt-carrier-detail" class="font-mono font-bold break-all"></div>
             </div>
           </div>
 
@@ -4205,20 +4231,87 @@
       } else {
         discRow.classList.add('hidden');
       }
+
+      // Envío detallado
+      const shipRow = document.getElementById('receipt-shipping-row');
+      const shipLbl = document.getElementById('receipt-shipping-label');
+      const shipAmt = document.getElementById('receipt-shipping-amount');
+      const dMethod = order.delivery_method || 'delivery';
+      const cpProv = [order.customer_postal_code ? `CP ${order.customer_postal_code}` : '', order.customer_province || ''].filter(Boolean).join(' · ');
+      let shipDesc = dMethod === 'pickup'
+        ? 'Retiro en Local'
+        : (dMethod === 'branch' ? `Sucursal Correo${order.branch_name ? ' (' + order.branch_name + ')' : ''}` : 'Envío a Domicilio');
+      if (cpProv && dMethod !== 'pickup') shipDesc += ` [${cpProv}]`;
+      if (shipLbl) shipLbl.innerText = shipDesc;
+      if (shipAmt) {
+        if (Number(order.shipping_cost || 0) > 0) {
+          shipAmt.innerText = formatCurrency(order.shipping_cost);
+          shipAmt.className = 'font-bold text-slate-800';
+        } else if (dMethod === 'pickup') {
+          shipAmt.innerText = 'Sin cargo';
+          shipAmt.className = 'font-bold text-emerald-700';
+        } else {
+          shipAmt.innerText = 'GRATIS';
+          shipAmt.className = 'font-bold text-emerald-700';
+        }
+      }
+      if (shipRow) shipRow.classList.remove('hidden');
+
+      // Impuestos
+      const taxRow = document.getElementById('receipt-tax-row');
+      if (Number(order.tax_amount || 0) > 0 && taxRow) {
+        taxRow.classList.remove('hidden');
+        document.getElementById('receipt-tax-label').innerText = state.profile?.tax_label || 'Impuestos';
+        document.getElementById('receipt-tax-amount').innerText = formatCurrency(order.tax_amount);
+      } else if (taxRow) {
+        taxRow.classList.add('hidden');
+      }
+
       document.getElementById('receipt-total').innerText = formatCurrency(order.total);
+
+      const pmMap = { mercadopago: 'Mercado Pago', transfer: 'Transferencia Bancaria', cash: 'Efectivo', external_link: 'Link de Pago' };
+      const pmEl = document.getElementById('receipt-payment-method');
+      if (pmEl) pmEl.innerText = pmMap[order.payment_method] || order.payment_method || 'Mercado Pago';
 
       const pBadge = document.getElementById('receipt-payment-badge');
       const sBadge = document.getElementById('sticker-pay-badge');
+      const refRow = document.getElementById('receipt-payment-ref-row');
+      const refEl = document.getElementById('receipt-payment-ref');
+      const balLbl = document.getElementById('receipt-paid-balance-label');
+      const balAmt = document.getElementById('receipt-paid-balance-amount');
+      const payRef = order.mp_payment_id ? `MP #${order.mp_payment_id}` : (order.transfer_reference || '');
+      if (refRow && refEl) {
+        refRow.classList.toggle('hidden', !payRef);
+        refEl.innerText = payRef;
+      }
       if (order.payment_status === 'paid') {
         pBadge.className = 'font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800';
-        pBadge.innerText = 'Abonado ✅';
+        pBadge.innerText = 'Abonado Confirmado ✅';
         sBadge.className = 'inline-block font-extrabold text-[9px] px-2 py-0.5 rounded border bg-emerald-100 text-emerald-900 border-emerald-300';
         sBadge.innerText = '✅ ABONADO';
+        if (balLbl) balLbl.innerText = 'Total Abonado:';
+        if (balAmt) { balAmt.innerText = formatCurrency(order.total); balAmt.className = 'text-emerald-700 font-black'; }
       } else {
         pBadge.className = 'font-bold px-2 py-0.5 rounded-md bg-amber-100 text-amber-800';
         pBadge.innerText = 'Pendiente de Abono ⏳';
         sBadge.className = 'inline-block font-extrabold text-[9px] px-2 py-0.5 rounded border bg-amber-100 text-amber-900 border-amber-300';
         sBadge.innerText = '⏳ PENDIENTE DE ABONO';
+        if (balLbl) balLbl.innerText = 'Saldo a Abonar:';
+        if (balAmt) { balAmt.innerText = formatCurrency(order.total); balAmt.className = 'text-amber-700 font-black'; }
+      }
+
+      const cBox = document.getElementById('receipt-carrier-box');
+      const cDet = document.getElementById('receipt-carrier-detail');
+      if (cBox && cDet) {
+        const parts = [];
+        if (order.carrier_name || order.carrier_tracking_number) {
+          parts.push(`${order.carrier_name || 'Correo Argentino'}: ${order.carrier_tracking_number || 'En gestión'}`);
+        }
+        if (order.tracking_code) {
+          parts.push(`Seguimiento: ${location.origin}/seguimiento.html?code=${order.tracking_code}`);
+        }
+        cBox.classList.toggle('hidden', !parts.length);
+        cDet.innerText = parts.join('\n');
       }
 
       const notesBox = document.getElementById('receipt-notes-box');
@@ -8649,7 +8742,7 @@
         const scopeTxt = ['2x1', '3x2', 'second_unit_pct'].includes(ct)
           ? (c.scope === 'same_product' ? 'Mismo prod./tonos' : 'Menor valor carrito')
           : '';
-        const refTxt = ct === 'referral' && c.referrer_name ? `Por: ${escHtml(c.referrer_name)}` : '';
+        const refTxt = ct === 'referral' && c.referrer_name ? `Por: ${esc(c.referrer_name)}` : '';
         const minTxt = Number(c.min_amount || 0) > 0 ? `Mín. ${sym} ${Number(c.min_amount).toLocaleString('es-AR')}` : 'Sin mínimo';
         const usesTxt = `${Number(c.uses_count || 0)} uso${Number(c.uses_count || 0) === 1 ? '' : 's'}`;
 
@@ -8657,7 +8750,7 @@
           <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-1.5">
-                <span class="font-mono font-black text-sm text-slate-900">${escHtml(c.code)}</span>
+                <span class="font-mono font-black text-sm text-slate-900">${esc(c.code)}</span>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-black ${badgeCls}">${badgeTxt}</span>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200 text-slate-600">📊 ${usesTxt}</span>
               </div>
@@ -8668,8 +8761,8 @@
               </div>
             </div>
             <div class="flex items-center gap-1.5">
-              <button type="button" onclick="copyPromoCode('${escHtml(c.code)}')" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold text-[10px]">📋 Copiar</button>
-              <button type="button" onclick="sharePromoCodeWhatsApp('${escHtml(c.code)}', '${escHtml(badgeTxt)}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 font-bold text-[10px]">📲 Compartir</button>
+              <button type="button" onclick="copyPromoCode('${esc(c.code)}')" class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold text-[10px]">📋 Copiar</button>
+              <button type="button" onclick="sharePromoCodeWhatsApp('${esc(c.code)}', '${esc(badgeTxt)}')" class="px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-700 font-bold text-[10px]">📲 Compartir</button>
               <button type="button" onclick="deletePromoCodeFromTab(${idx})" class="px-2.5 py-1.5 rounded-lg bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-600 font-bold text-[10px]">🗑️</button>
             </div>
           </div>
