@@ -22,6 +22,18 @@ from email.message import EmailMessage
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse, parse_qs
 
+from vf_core.security import (
+    encrypt_secret_v2,
+    decrypt_secret_v2,
+    verify_mp_webhook_signature,
+    record_audit_log,
+    claim_webhook_event_idempotent,
+    check_db_rate_limit,
+)
+from vf_core.migrations_v20 import run_v20_migrations
+from vf_core.routes_v20 import handle_v20_get, handle_v20_post, handle_v20_delete
+from vf_core.store_builder import get_or_init_builder_config
+
 if sys.platform == 'win32':
     try:
         sys.stdout.reconfigure(encoding='utf-8')
@@ -61,6 +73,7 @@ def detect_db_provider() -> str:
 PUBLIC_STATIC_FILES = {
     '/styles.css': 'text/css; charset=utf-8',
     '/lucide.min.js': 'application/javascript; charset=utf-8',
+    '/v20_modules.js': 'application/javascript; charset=utf-8',
     '/index.html': 'text/html; charset=utf-8',
     '/tienda.html': 'text/html; charset=utf-8',
     '/seguimiento.html': 'text/html; charset=utf-8',
@@ -101,12 +114,15 @@ def sanitize_image_src(val, max_len=3_000_000) -> str:
     return ''
 
 
-def is_valid_order_mp_payment(conn, order_row, pdata: dict, payment_id) -> bool:
+def is_valid_order_mp_payment(conn, order_row, pdata: dict, payment_id, expected_currency: str = '') -> bool:
     if not order_row or not isinstance(pdata, dict):
         return False
     if pdata.get('status') != 'approved':
         return False
     if str(pdata.get('external_reference') or '') != f"order_{order_row['id']}":
+        return False
+    p_curr = str(pdata.get('currency_id') or '').upper().strip()
+    if expected_currency and p_curr and p_curr != expected_currency.upper().strip():
         return False
     try:
         paid_amt = float(pdata.get('transaction_amount') or 0)
@@ -117,7 +133,32 @@ def is_valid_order_mp_payment(conn, order_row, pdata: dict, payment_id) -> bool:
         return False
     pid_str = str(payment_id or '').strip()
     if pid_str:
-        dup = conn.execute('SELECT id FROM orders WHERE mp_payment_id = ? AND id != ?', (pid_str, order_row['id'])).fetchone()
+        dup = conn.execute('SELECT id FROM orders WHERE (mp_payment_id = ? OR shipping_mp_payment_id = ?) AND id != ?', (pid_str, pid_str, order_row['id'])).fetchone()
+        if dup:
+            return False
+    return True
+
+
+def is_valid_shipping_mp_payment(conn, order_row, pdata: dict, payment_id, expected_currency: str = '') -> bool:
+    if not order_row or not isinstance(pdata, dict):
+        return False
+    if pdata.get('status') != 'approved':
+        return False
+    if str(pdata.get('external_reference') or '') != f"ship_{order_row['id']}":
+        return False
+    p_curr = str(pdata.get('currency_id') or '').upper().strip()
+    if expected_currency and p_curr and p_curr != expected_currency.upper().strip():
+        return False
+    try:
+        paid_amt = float(pdata.get('transaction_amount') or 0)
+        expected_ship = float(order_row['shipping_cost'] or 0)
+    except Exception:
+        return False
+    if expected_ship > 0 and (paid_amt + 0.05) < expected_ship:
+        return False
+    pid_str = str(payment_id or '').strip()
+    if pid_str:
+        dup = conn.execute('SELECT id FROM orders WHERE (shipping_mp_payment_id = ? OR mp_payment_id = ?) AND id != ?', (pid_str, pid_str, order_row['id'])).fetchone()
         if dup:
             return False
     return True
@@ -273,31 +314,29 @@ def get_master_key(conn=None) -> bytes:
         finally:
             if own and conn is not None:
                 conn.close()
-        return hashlib.sha256(b'ventaflow-fallback-local-key').digest()
+        if IS_POSTGRES or os.environ.get('RENDER'):
+            raise RuntimeError('APP_MASTER_SECRET o MASTER_KEY_HEX no disponible en producción.')
+        # Solo entorno efímero local de pruebas sin DB inicializada
+        _CACHED_MASTER_KEY = secrets.token_bytes(32)
+        return _CACHED_MASTER_KEY
 
 
 def encrypt_secret(plaintext: str, conn=None) -> str:
     if not plaintext:
         return ''
-    if str(plaintext).startswith('enc:v1:'):
-        return str(plaintext)
+    s = str(plaintext)
+    if s.startswith('enc:v2:'):
+        return s
     master = get_master_key(conn)
-    enc_key = hmac.new(master, b'vf-enc-v1', hashlib.sha256).digest()
-    mac_key = hmac.new(master, b'vf-mac-v1', hashlib.sha256).digest()
-    nonce = secrets.token_bytes(16)
-    raw = str(plaintext).encode('utf-8')
-    stream = _keystream(enc_key, nonce, len(raw))
-    cipher = bytes(a ^ b for a, b in zip(raw, stream))
-    ct_b64 = base64.urlsafe_b64encode(cipher).decode('ascii')
-    nonce_hex = nonce.hex()
-    tag = hmac.new(mac_key, f"enc:v1:{nonce_hex}:{ct_b64}".encode('ascii'), hashlib.sha256).hexdigest()
-    return f"enc:v1:{nonce_hex}:{ct_b64}:{tag}"
+    return encrypt_secret_v2(s, master)
 
 
 def decrypt_secret(stored: str, conn=None) -> str:
     if not stored:
         return ''
     s = str(stored)
+    if s.startswith('enc:v2:'):
+        return decrypt_secret_v2(s, get_master_key(conn))
     if not s.startswith('enc:v1:'):
         return s
     try:
@@ -1078,6 +1117,8 @@ def init_db():
             if IS_POSTGRES:
                 conn.rollback()
 
+    run_v20_migrations(conn, is_postgres=IS_POSTGRES)
+
     try:
         m_flag = c.execute("SELECT value FROM platform_settings WHERE key = 'MIGRATED_WEIGHT_20G'").fetchone()
         if not m_flag:
@@ -1671,7 +1712,21 @@ def find_active_coupon(profile_row, raw_code: str):
                 scope = 'cart_lowest'
             ref_name = str(c.get('referrer_name') or '').strip()[:60]
             uses_cnt = max(0, int(c.get('uses_count') or 0))
-            base = {'code': code, 'type': ctype, 'pct': 0.0, 'amount': 0.0, 'min_amount': min_amt, 'scope': scope, 'referrer_name': ref_name, 'uses_count': uses_cnt}
+            max_uses = max(0, int(c.get('max_uses') or 0))
+            expires_at = str(c.get('expires_at') or '').strip()[:32]
+            one_per_cust = bool(c.get('one_per_customer', False))
+            if max_uses > 0 and uses_cnt >= max_uses:
+                return None
+            if expires_at:
+                try:
+                    exp_dt = datetime.fromisoformat(expires_at.replace('Z', '+00:00'))
+                    if exp_dt.tzinfo is None:
+                        exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                    if utc_now() > exp_dt:
+                        return None
+                except Exception:
+                    pass
+            base = {'code': code, 'type': ctype, 'pct': 0.0, 'amount': 0.0, 'min_amount': min_amt, 'scope': scope, 'referrer_name': ref_name, 'uses_count': uses_cnt, 'max_uses': max_uses, 'expires_at': expires_at, 'one_per_customer': one_per_cust}
             if ctype in ('free_shipping', '2x1', '3x2'):
                 return base
             if ctype == 'fixed' and amt > 0:
@@ -2536,6 +2591,34 @@ def import_orders_to_micorreo_api(conn, user_id: int, order_ids=None) -> dict:
         m_st = re.match(r'^(.+?)\s+(\d+)(.*)$', street_raw)
         st_name = (m_st.group(1) if m_st else street_raw)[:60] or 'Sin Calle'
         st_num = (m_st.group(2) if m_st else '0')[:10]
+
+        orig_addr_raw = str(prof['address'] or 'Av. Principal 100').split(',')[0].strip()
+        m_orig = re.match(r'^(.+?)\s+(\d+)(.*)$', orig_addr_raw)
+        orig_st_name = (m_orig.group(1) if m_orig else orig_addr_raw)[:60] or 'Av. Principal'
+        orig_st_num = (m_orig.group(2) if m_orig else 'S/N')[:10]
+
+        # Calcular peso real desde items_json y products.weight_grams (v20)
+        real_weight_g = 0
+        try:
+            o_items = json.loads(od.get('items_json') or '[]')
+            for oi in (o_items if isinstance(o_items, list) else []):
+                qty_i = max(1, int(oi.get('quantity') or 1))
+                pid_i = str(oi.get('productId') or '').strip()
+                pw_g = 20
+                if pid_i:
+                    pr = conn.execute('SELECT weight_grams FROM products WHERE id = ? AND user_id = ?', (pid_i, user_id)).fetchone()
+                    if pr and pr['weight_grams']:
+                        pw_g = max(1, int(pr['weight_grams']))
+                real_weight_g += pw_g * qty_i
+        except Exception:
+            real_weight_g = 0
+        real_weight_g = max(20, min(25000, real_weight_g or 20))
+
+        pkg_h = max(1, min(150, int((prof['pkg_height_cm'] if 'pkg_height_cm' in prof.keys() else 10) or 10)))
+        pkg_w = max(1, min(150, int((prof['pkg_width_cm'] if 'pkg_width_cm' in prof.keys() else 15) or 15)))
+        pkg_l = max(1, min(150, int((prof['pkg_length_cm'] if 'pkg_length_cm' in prof.keys() else 20) or 20)))
+        agency_code = (od.get('branch_agency_code') or '').strip()[:12] or re.sub(r'[^A-Za-z0-9]', '', od.get('branch_name') or '')[:12]
+
         payload = {
             'customerId': ca_agr,
             'extOrderId': od['tracking_code'],
@@ -2544,8 +2627,8 @@ def import_orders_to_micorreo_api(conn, user_id: int, order_ids=None) -> dict:
                 'name': (prof['name'] or 'Tienda')[:60],
                 'phone': normalize_ar_phone(prof['phone'] or ''),
                 'originAddress': {
-                    'streetName': (prof['address'] or 'Av. Principal')[:60],
-                    'streetNumber': '100',
+                    'streetName': orig_st_name,
+                    'streetNumber': orig_st_num,
                     'city': (prof['origin_province'] or 'CABA')[:40],
                     'provinceCode': normalize_ar_province(prof['origin_province'] or 'CABA')[1] or 'C',
                     'postalCode': re.sub(r'\D', '', prof['origin_postal_code'] or '1000')[:4] or '1000',
@@ -2560,7 +2643,7 @@ def import_orders_to_micorreo_api(conn, user_id: int, order_ids=None) -> dict:
             'shipping': {
                 'deliveryType': 'S' if is_branch else 'D',
                 'productType': 'CP',
-                'agency': re.sub(r'[^A-Za-z0-9]', '', od.get('branch_name') or '')[:12] if is_branch else '',
+                'agency': agency_code if is_branch else '',
                 'address': {
                     'streetName': st_name,
                     'streetNumber': st_num,
@@ -2568,27 +2651,42 @@ def import_orders_to_micorreo_api(conn, user_id: int, order_ids=None) -> dict:
                     'provinceCode': val['province_code'],
                     'postalCode': val['cp4'],
                 },
-                'weight': 500,
+                'weight': real_weight_g,
                 'declaredValue': round(float(od.get('total') or 0), 2),
-                'height': 10,
-                'length': 20,
-                'width': 15,
+                'height': pkg_h,
+                'length': pkg_l,
+                'width': pkg_w,
             }
         }
         try:
             imp_req = urllib.request.Request(
                 'https://api.correoargentino.com.ar/micorreo/v1/shipping/import',
                 data=json.dumps(payload).encode('utf-8'),
-                headers={'Authorization': f'Bearer {jwt_tok}', 'Content-Type': 'application/json', 'User-Agent': 'VentaFlow-Logistics/13.0'},
+                headers={'Authorization': f'Bearer {jwt_tok}', 'Content-Type': 'application/json', 'User-Agent': 'VentaFlow-Logistics/20.0'},
                 method='POST'
             )
             with urllib.request.urlopen(imp_req, timeout=12) as imp_rs:
                 imp_data = json.loads(imp_rs.read().decode('utf-8') or '{}')
-            tl_new = append_timeline_event(od['timeline_json'], 'micorreo_imported', 'Envío cargado automáticamente en MiCorreo (Correo Argentino)', f"Sucursal/Destino CP {val['cp4']}")
-            conn.execute('UPDATE orders SET timeline_json = ? WHERE id = ? AND user_id = ?', (tl_new, od['id'], user_id))
+            returned_trk = str(imp_data.get('trackingNumber') or imp_data.get('tracking_number') or imp_data.get('shippingId') or '').strip()[:64]
+            returned_pdf = str(imp_data.get('label') or imp_data.get('labelPdf') or imp_data.get('pdf') or '').strip()
+            tl_new = append_timeline_event(
+                od['timeline_json'],
+                'micorreo_imported',
+                'Envío cargado automáticamente en MiCorreo (Correo Argentino)',
+                f"Peso {real_weight_g}g · CP {val['cp4']}" + (f" · Guía {returned_trk}" if returned_trk else '')
+            )
+            conn.execute(
+                '''UPDATE orders
+                   SET timeline_json = ?,
+                       shipping_carrier = CASE WHEN ? != '' THEN 'Correo Argentino' ELSE shipping_carrier END,
+                       shipping_tracking = CASE WHEN ? != '' THEN ? ELSE shipping_tracking END,
+                       correo_label_pdf_b64 = CASE WHEN ? != '' THEN ? ELSE correo_label_pdf_b64 END
+                   WHERE id = ? AND user_id = ?''',
+                (tl_new, returned_trk, returned_trk, returned_trk, returned_pdf, returned_pdf, od['id'], user_id)
+            )
             conn.commit()
             notify_order_realtime(od['tracking_code'])
-            imported.append({'folio': od['folio_number'], 'tracking_code': od['tracking_code'], 'response': imp_data})
+            imported.append({'folio': od['folio_number'], 'tracking_code': od['tracking_code'], 'tracking_number': returned_trk, 'has_label_pdf': bool(returned_pdf), 'weight_grams': real_weight_g, 'response': imp_data})
         except Exception as e:
             errors.append({'folio': od['folio_number'], 'error': str(e)[:140]})
 
@@ -2599,6 +2697,8 @@ def classify_carrier_event_text(ev_text: str) -> str:
     up = str(ev_text or '').upper()
     if any(k in up for k in ('ENTREGADO', 'PIEZA ENTREGADA', 'ENTREGA EFECTUADA')):
         return 'delivered'
+    if any(k in up for k in ('DEVUELTO A ORIGEN', 'RECHAZADO', 'DOMICILIO INCOMPLETO', 'DOMICILIO ERRONEO', 'VISITA SIN MORADORES', 'NO RESPONDE')):
+        return 'incident'
     if any(k in up for k in ('EN ESPERA EN SUCURSAL', 'DISPONIBLE PARA RETIRAR', 'DISPONIBLE EN SUCURSAL', 'LLEGADA A SUCURSAL DE DESTINO', 'EN SUCURSAL PARA RETIRO')):
         return 'at_branch'
     if any(k in up for k in ('EN PROCESO DE CLASIFICACION', 'EN CAMINO', 'EN PODER DEL DISTRIBUIDOR', 'INGRESO AL CORREO', 'DESPACHADO')):
@@ -2910,12 +3010,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         )
         hdrs = getattr(self, 'headers', None) or {}
         if is_trusted_proxy:
-            tci = hdrs.get('True-Client-IP', '').strip()
-            if tci:
-                return tci[:64]
             xff = hdrs.get('X-Forwarded-For', '').strip()
             if xff:
-                # Toma el último salto agregado por el balanceador de Render (no falsificable por el cliente)
+                # Toma el último salto agregado por el balanceador de Render (ignora True-Client-IP falsificable)
                 parts = [p.strip() for p in xff.split(',') if p.strip()]
                 if parts:
                     return parts[-1][:64]
@@ -4036,6 +4133,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         'allow_pickup': bool(profile['allow_pickup']),
                         'auto_correo_shipping': True if ('auto_correo_shipping' not in profile.keys() or profile['auto_correo_shipping'] is None) else bool(profile['auto_correo_shipping']),
                         'categories': pub_categories,
+                        'builder': get_or_init_builder_config(conn, profile['user_id']).get('published') or {},
                         'mp_enabled': bool(mp_tok)
                     },
                     'products': pub_prods
@@ -4188,6 +4286,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(200, {'ok': True, 'backups': files})
             return
 
+        if path.startswith('/api/v20/') or (path.startswith('/api/orders/') and path.endswith('/correo-label')):
+            v20_ctx = {'get_db': get_db, 'encrypt_secret': encrypt_secret, 'decrypt_secret': decrypt_secret, 'load_config': load_config, 'append_timeline_event': append_timeline_event}
+            if handle_v20_get(self, path, parsed, v20_ctx):
+                return
+
         if path.startswith('/api/'):
             self.send_json(404, {'error': 'Ruta API no encontrada'})
             return
@@ -4273,6 +4376,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
         except PayloadTooLargeError:
             self.send_json(413, {'error': 'El tamaño de la solicitud supera el límite de seguridad permitido.'})
             return
+
+        if path.startswith('/api/v20/'):
+            v20_ctx = {'get_db': get_db, 'encrypt_secret': encrypt_secret, 'decrypt_secret': decrypt_secret, 'load_config': load_config, 'append_timeline_event': append_timeline_event}
+            if handle_v20_post(self, path, body, ip, v20_ctx):
+                return
 
         # Enviar código automático de 6 dígitos al correo (Gmail/SMTP) para verificar cuenta nueva (v19)
         if path == '/api/auth/send-verification-code':
@@ -4934,36 +5042,53 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             )
             conn = get_db()
             try:
-                prof = conn.execute('SELECT mp_access_token FROM store_profiles WHERE user_id = ?', (owner_id,)).fetchone()
+                prof = conn.execute('SELECT mp_access_token, currency_code, mp_webhook_secret FROM store_profiles WHERE user_id = ?', (owner_id,)).fetchone()
                 mp_token = decrypt_secret(prof['mp_access_token'], conn) if prof else ''
+                wh_sec = decrypt_secret(prof['mp_webhook_secret'], conn) if (prof and 'mp_webhook_secret' in prof.keys()) else ''
+                exp_curr = resolve_mp_currency(prof)
+                if wh_sec:
+                    sig_ok = verify_mp_webhook_signature(
+                        self.headers.get('x-signature', ''),
+                        self.headers.get('x-request-id', ''),
+                        str(payment_id or ''),
+                        wh_sec
+                    )
+                    if not sig_ok:
+                        record_audit_log(conn, owner_id, '', 'webhook', 'mp_webhook_invalid_sig', 'payment', str(payment_id or ''), {}, ip)
+                        conn.commit()
+                        self.send_json(401, {'error': 'Firma de webhook inválida'})
+                        return
                 if mp_token and payment_id:
+                    if not claim_webhook_event_idempotent(conn, 'mercadopago', f"{owner_id}:{payment_id}", f"mp_payment_{payment_id}"):
+                        self.send_json(200, {'received': True, 'duplicate': True})
+                        return
                     code, pdata = mp_api_request('GET', f'/v1/payments/{payment_id}', mp_token)
                     if code == 200 and pdata.get('status') == 'approved':
                         ref = str(pdata.get('external_reference') or '')
                         if ref.startswith('ship_'):
                             oid = ref[5:]
                             ord_row = conn.execute('SELECT id, tracking_code, folio_number, customer_name, shipping_cost, shipping_payment_status, timeline_json FROM orders WHERE id = ? AND user_id = ?', (oid, owner_id)).fetchone()
-                            if ord_row and (ord_row['shipping_payment_status'] or 'included') == 'pending':
-                                paid_amt = float(pdata.get('transaction_amount') or 0)
-                                if paid_amt + 1.0 >= float(ord_row['shipping_cost'] or 0):
-                                    new_tl = append_timeline_event(ord_row['timeline_json'], 'shipping_paid', 'Envío acreditado automáticamente por Mercado Pago', f"Operación #{payment_id} · Despacho habilitado")
-                                    conn.execute(
-                                        "UPDATE orders SET shipping_payment_status = 'paid', shipping_mp_payment_id = ?, timeline_json = ? WHERE id = ?",
-                                        (str(payment_id), new_tl, oid)
-                                    )
-                                    conn.commit()
-                                    notify_order_realtime(ord_row['tracking_code'])
-                                    send_web_push_async(user_id=owner_id, title=f"🟢 ¡Envío acreditado! {ord_row['folio_number']}", body=f"{ord_row['customer_name']} abonó el envío. Pedido habilitado para despachar.", url='/index.html', tag=f"vf-ship-{oid}")
-                                    send_web_push_async(tracking_code=ord_row['tracking_code'], title='🟢 ¡Envío confirmado!', body='Tu envío fue acreditado y tu pedido quedó habilitado para despacho.', url=f"/seguimiento.html?code={ord_row['tracking_code']}", tag=f"vf-ship-{ord_row['tracking_code']}")
+                            if ord_row and (ord_row['shipping_payment_status'] or 'included') == 'pending' and is_valid_shipping_mp_payment(conn, ord_row, pdata, payment_id, expected_currency=exp_curr):
+                                new_tl = append_timeline_event(ord_row['timeline_json'], 'shipping_paid', 'Envío acreditado automáticamente por Mercado Pago', f"Operación #{payment_id} · Despacho habilitado")
+                                conn.execute(
+                                    "UPDATE orders SET shipping_payment_status = 'paid', shipping_mp_payment_id = ?, timeline_json = ? WHERE id = ?",
+                                    (str(payment_id), new_tl, oid)
+                                )
+                                record_audit_log(conn, owner_id, '', 'webhook', 'mp_shipping_paid', 'order', oid, {'payment_id': str(payment_id), 'amount': pdata.get('transaction_amount')}, ip)
+                                conn.commit()
+                                notify_order_realtime(ord_row['tracking_code'])
+                                send_web_push_async(user_id=owner_id, title=f"🟢 ¡Envío acreditado! {ord_row['folio_number']}", body=f"{ord_row['customer_name']} abonó el envío. Pedido habilitado para despachar.", url='/index.html', tag=f"vf-ship-{oid}")
+                                send_web_push_async(tracking_code=ord_row['tracking_code'], title='🟢 ¡Envío confirmado!', body='Tu envío fue acreditado y tu pedido quedó habilitado para despacho.', url=f"/seguimiento.html?code={ord_row['tracking_code']}", tag=f"vf-ship-{ord_row['tracking_code']}")
                         elif ref.startswith('order_'):
                             oid = ref[6:]
                             ord_row = conn.execute('SELECT id, tracking_code, total, payment_status, timeline_json FROM orders WHERE id = ? AND user_id = ?', (oid, owner_id)).fetchone()
-                            if ord_row and ord_row['payment_status'] != 'paid' and is_valid_order_mp_payment(conn, ord_row, pdata, payment_id):
+                            if ord_row and ord_row['payment_status'] != 'paid' and is_valid_order_mp_payment(conn, ord_row, pdata, payment_id, expected_currency=exp_curr):
                                 new_tl = append_timeline_event(ord_row['timeline_json'], 'paid', 'Pago acreditado automáticamente por Mercado Pago', f"Operación #{payment_id}")
                                 conn.execute(
                                     "UPDATE orders SET payment_status = 'paid', mp_payment_id = ?, timeline_json = ? WHERE id = ?",
                                     (str(payment_id), new_tl, oid)
                                 )
+                                record_audit_log(conn, owner_id, '', 'webhook', 'mp_order_paid', 'order', oid, {'payment_id': str(payment_id), 'amount': pdata.get('transaction_amount')}, ip)
                                 conn.commit()
                                 notify_order_realtime(ord_row['tracking_code'])
                                 send_web_push_async(user_id=owner_id, title='💰 ¡Pago acreditado en Mercado Pago!', body=f"Pedido {ord_row['tracking_code']} abonado automáticamente.", url='/index.html', tag='vf-paid')
@@ -6663,7 +6788,7 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         sym = (profile['currency_symbol'] or '$') if profile else '$'
                         self.send_json(400, {'error': f"Este cupón requiere una compra mínima de {sym} {min_req:,.0f}."})
                         return
-                self.send_json(200, {'coupon': found})
+                self.send_json(200, {'coupon': {k: v for k, v in found.items() if k not in ('uses_count', 'commission_paid', 'commission_pct', 'referral_sales_total')}})
             finally:
                 conn.close()
             return
@@ -6850,6 +6975,15 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                     after_auto = max(0.0, subtotal - discount_amount)
                     coupon_obj = find_active_coupon(profile, body.get('coupon_code') or '')
+                    if coupon_obj and coupon_obj.get('one_per_customer') and cphone:
+                        clean_cph = re.sub(r'\D', '', cphone)
+                        if clean_cph:
+                            prev_use = conn.execute(
+                                "SELECT id FROM orders WHERE user_id = ? AND dispatch_status != 'cancelled' AND UPPER(discount_label) LIKE ? AND REPLACE(REPLACE(customer_phone, '-', ''), ' ', '') LIKE ?",
+                                (owner['id'], f"%{coupon_obj['code']}%", f"%{clean_cph[-8:]}%")
+                            ).fetchone()
+                            if prev_use:
+                                coupon_obj = None
                     coupon_free_ship = False
                     coupon_applied_code = ''
                     if coupon_obj and (float(coupon_obj.get('min_amount') or 0) <= 0 or after_auto >= float(coupon_obj.get('min_amount') or 0)):
@@ -7619,6 +7753,9 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                             'commission_pct': round(max(0.0, min(50.0, float(c.get('commission_pct') or 0))), 2),
                             'referral_sales_total': round(max(0.0, float(c.get('referral_sales_total') or 0)), 2),
                             'commission_paid': round(max(0.0, float(c.get('commission_paid') or 0)), 2),
+                            'max_uses': max(0, int(c.get('max_uses') or 0)),
+                            'expires_at': str(c.get('expires_at') or '').strip()[:32],
+                            'one_per_customer': bool(c.get('one_per_customer', False)),
                             'uses_count': uses_c, 'active': bool(c.get('active', True))
                         }
                         if ctype_c in ('free_shipping', '2x1', '3x2'):
@@ -7647,7 +7784,8 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'wholesale_cart_min_qty', 'wholesale_cart_min_amount', 'wholesale_rules_json', 'unpaid_cancel_hours', 'mp_fee_pct', 'coupons_json', 'categories_json',
                     'shipping_local_rate', 'shipping_regional_rate', 'shipping_patagonia_rate', 'shipping_flat_rate',
                     'shipping_branch_rate', 'free_shipping_min',
-                    'allow_pickup', 'auto_correo_shipping', 'next_folio_number', 'receipt_footer_message', 'mp_access_token',
+                    'allow_pickup', 'auto_correo_shipping', 'next_folio_number', 'receipt_footer_message', 'mp_access_token', 'mp_webhook_secret',
+                    'pkg_height_cm', 'pkg_width_cm', 'pkg_length_cm',
                     'ca_api_user', 'ca_api_pass', 'ca_agreement',
                     'staff_pin', 'voice_accent', 'voice_template'
                 ]
@@ -7929,6 +8067,11 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
             return
         if not self.verify_mutation_security(path, require_json_if_body=False):
             return
+
+        if path.startswith('/api/v20/'):
+            v20_ctx = {'get_db': get_db, 'encrypt_secret': encrypt_secret, 'decrypt_secret': decrypt_secret, 'load_config': load_config, 'append_timeline_event': append_timeline_event}
+            if handle_v20_delete(self, path, v20_ctx):
+                return
 
         if path.startswith('/api/products/'):
             pid = path.split('/')[-1]

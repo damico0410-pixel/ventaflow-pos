@@ -520,6 +520,14 @@
           <i data-lucide="ticket" class="w-4 h-4 shrink-0"></i>
           <span>Promos &amp; Cupones</span>
         </button>
+        <button type="button" onclick="switchTab('integrations')" id="dnav-btn-integrations" class="px-3 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 inline-flex items-center gap-1.5 transition-all">
+          <i data-lucide="plug" class="w-4 h-4 shrink-0"></i>
+          <span>Integraciones &amp; Diseño</span>
+        </button>
+        <button type="button" onclick="switchTab('intelligence')" id="dnav-btn-intelligence" class="px-3 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 inline-flex items-center gap-1.5 transition-all">
+          <i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i>
+          <span>Intelligence &amp; Compras</span>
+        </button>
         <button type="button" onclick="switchTab('audit')" id="dnav-btn-audit" class="px-3 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 inline-flex items-center gap-1.5 transition-all">
           <i data-lucide="bar-chart-2" class="w-4 h-4 shrink-0"></i>
           <span>Resumen &amp; Ganancias</span>
@@ -1755,6 +1763,164 @@
               <span id="promo-codes-count" class="text-[10px] font-black text-purple-600">0 activos</span>
             </div>
             <div id="promo-codes-list" class="space-y-2"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ================= TAB: CENTRO DE INTEGRACIONES (ARCA + ML) & CONSTRUCTOR VISUAL (v20) ================= -->
+      <div id="tab-integrations" class="space-y-4 hidden text-xs">
+        <div class="vf-brand-grad rounded-3xl p-4 text-white shadow-lg flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h2 class="text-sm font-black">🔌 Centro de Integraciones &amp; Constructor Visual</h2>
+            <p class="text-[11px] text-white/85">Estado verificado de Mercado Pago, Correo Argentino, ARCA (AFIP), Mercado Libre y Diseño de Tienda</p>
+          </div>
+          <button type="button" id="btn-v20-refresh-hub" class="px-3 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white font-black text-[11px]">🔄 Actualizar Estado</button>
+        </div>
+
+        <div id="v20-hub-providers" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+
+        <!-- ARCA (AFIP Facturación Electrónica) -->
+        <div id="v20-arca-panel" class="bg-white rounded-3xl p-4 sm:p-5 border border-purple-100 shadow-sm space-y-3">
+          <div>
+            <h3 class="font-black text-sm text-slate-900">🧾 ARCA (ex-AFIP) — Facturación Electrónica Oficial (WSAA + WSFEv1)</h3>
+            <p class="text-[11px] text-slate-500">Certificado digital y clave privada cifrados con AES-256-GCM. Nunca emitimos comprobantes sin autorización oficial ni duplicamos CAE.</p>
+          </div>
+          <form id="v20-arca-form" class="space-y-2.5">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div>
+                <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">CUIT Emisor *</label>
+                <input id="arca-cuit" type="text" maxlength="13" placeholder="20123456789" class="w-full p-2 rounded-xl border border-slate-200 font-mono font-bold">
+              </div>
+              <div>
+                <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Punto de Venta *</label>
+                <input id="arca-ptovta" type="number" min="1" value="1" class="w-full p-2 rounded-xl border border-slate-200 font-black">
+              </div>
+              <div>
+                <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Entorno Oficial</label>
+                <select id="arca-env" class="w-full p-2 rounded-xl border border-slate-200 font-bold bg-slate-50">
+                  <option value="homologacion">🧪 Homologación (Pruebas ARCA)</option>
+                  <option value="produccion">🟢 Producción (Fiscal Real)</option>
+                </select>
+              </div>
+              <div>
+                <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Condición / Cbte.</label>
+                <select id="arca-cbte-tipo" class="w-full p-2 rounded-xl border border-slate-200 font-bold bg-slate-50">
+                  <option value="11">Factura C (Monotributo)</option>
+                  <option value="6">Factura B (Resp. Inscripto)</option>
+                  <option value="1">Factura A (Resp. Inscripto)</option>
+                </select>
+              </div>
+            </div>
+            <input type="hidden" id="arca-cond" value="Monotributo">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Certificado Digital (.crt PEM)</label>
+                <textarea id="arca-cert-pem" rows="3" placeholder="-----BEGIN CERTIFICATE-----" class="w-full p-2 rounded-xl border border-slate-200 font-mono text-[10px]"></textarea>
+              </div>
+              <div>
+                <label class="text-[10px] font-black text-slate-600 uppercase block mb-1">Clave Privada (.key PEM — Cifrada AES-256-GCM)</label>
+                <textarea id="arca-key-pem" rows="3" placeholder="-----BEGIN PRIVATE KEY-----" class="w-full p-2 rounded-xl border border-slate-200 font-mono text-[10px]"></textarea>
+              </div>
+            </div>
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-slate-900 text-white font-black text-xs shadow">🔐 Guardar Configuración ARCA Segura</button>
+          </form>
+          <div class="pt-2 border-t border-slate-100 space-y-2">
+            <h4 class="text-[11px] font-black text-slate-700 uppercase">Comprobantes Fiscales Emitidos (CAE)</h4>
+            <div id="v20-arca-invoices-list" class="space-y-1.5"></div>
+          </div>
+        </div>
+
+        <!-- MERCADO LIBRE -->
+        <div id="v20-ml-panel" class="bg-white rounded-3xl p-4 sm:p-5 border border-amber-200 shadow-sm space-y-3">
+          <div>
+            <h3 class="font-black text-sm text-slate-900">⚡ Mercado Libre — OAuth Oficial, Stock &amp; Ventas</h3>
+            <p class="text-[11px] text-slate-500">Sincronización segura con stock de seguridad anti-sobreventas e importación idempotente de ventas.</p>
+          </div>
+          <div id="v20-ml-status-box" class="space-y-2"></div>
+          <div class="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-100">
+            <label class="flex items-center gap-1.5 font-bold text-slate-700">
+              <span>Stock de seguridad:</span>
+              <input id="ml-safety-stock" type="number" min="0" value="0" class="w-16 p-1.5 rounded-xl border border-slate-200 font-black text-center">
+            </label>
+            <label class="flex items-center gap-1.5 font-bold text-slate-700 cursor-pointer">
+              <input id="ml-auto-sync" type="checkbox" checked class="w-4 h-4 accent-amber-500">
+              <span>Sincronizar stock automáticamente al vender</span>
+            </label>
+            <button type="button" id="btn-v20-ml-save" class="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white font-black text-[11px]">💾 Guardar Reglas ML</button>
+          </div>
+        </div>
+
+        <!-- CONSTRUCTOR VISUAL DE TIENDAS -->
+        <div id="v20-builder-panel" class="bg-white rounded-3xl p-4 sm:p-5 border border-fuchsia-200 shadow-sm space-y-3">
+          <div class="flex items-start justify-between gap-2 flex-wrap">
+            <div>
+              <h3 class="font-black text-sm text-slate-900">🎨 Constructor Visual de Tienda (Plantillas por Rubro + Bloques)</h3>
+              <p class="text-[11px] text-slate-500">Cambiá de plantilla, editá textos animados y portadas sin tocar nunca tus productos, precios ni pedidos.</p>
+            </div>
+            <div class="flex gap-1.5">
+              <button type="button" id="btn-v20-builder-draft" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-black text-[11px]">💾 Guardar Borrador</button>
+              <button type="button" id="btn-v20-builder-publish" class="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white font-black text-[11px] shadow">🚀 Publicar en Tienda</button>
+            </div>
+          </div>
+          <div id="v20-builder-templates" class="grid grid-cols-2 sm:grid-cols-5 gap-2"></div>
+          <div id="v20-builder-blocks" class="space-y-2"></div>
+          <div class="pt-2 border-t border-slate-100">
+            <h4 class="text-[10px] font-black uppercase text-slate-500 mb-1">Historial de Versiones (Restauración en 1 clic)</h4>
+            <div id="v20-builder-versions" class="space-y-1"></div>
+          </div>
+        </div>
+
+        <!-- EVENTOS RECIENTES DE INTEGRACIONES -->
+        <div class="bg-white rounded-3xl p-4 border border-slate-200 shadow-sm space-y-2">
+          <h4 class="text-[11px] font-black uppercase text-slate-600">📋 Registro de Eventos de Integraciones</h4>
+          <div id="v20-hub-events"></div>
+        </div>
+      </div>
+
+      <!-- ================= TAB: VENTAFLOW INTELLIGENCE & ABASTECIMIENTO (v20) ================= -->
+      <div id="tab-intelligence" class="space-y-4 hidden text-xs">
+        <div class="vf-brand-grad rounded-3xl p-4 text-white shadow-lg flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h2 class="text-sm font-black">🧠 VentaFlow Intelligence &amp; Abastecimiento</h2>
+            <p class="text-[11px] text-white/85">Diagnóstico comercial basado 100% en tus datos reales + Asistente Inteligente + Proveedores</p>
+          </div>
+          <button type="button" id="btn-v20-refresh-intel" class="px-3 py-1.5 rounded-xl bg-white/20 hover:bg-white/30 text-white font-black text-[11px]">🔄 Recalcular Diagnóstico</button>
+        </div>
+
+        <div id="v20-intel-summary" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5"></div>
+
+        <!-- Asistente Inteligente -->
+        <div class="bg-white rounded-3xl p-4 border border-purple-200 shadow-sm space-y-2.5">
+          <h3 class="font-black text-sm text-slate-900">✨ Asistente Comercial Inteligente</h3>
+          <form id="v20-assistant-form" class="flex gap-2">
+            <input id="v20-assistant-input" type="text" placeholder="Ej: ¿Qué productos tengo que reponer? ¿Cuáles tienen margen bajo? Resumen por canal..." class="flex-1 px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-medium outline-none focus:border-purple-500">
+            <button type="submit" class="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-black text-xs shrink-0">Consultar</button>
+          </form>
+          <pre id="v20-assistant-answer" class="hidden whitespace-pre-wrap font-sans text-xs bg-purple-50 border border-purple-100 rounded-2xl p-3.5 text-purple-950 leading-relaxed"></pre>
+        </div>
+
+        <!-- Recomendaciones con Evidencia -->
+        <div class="space-y-2">
+          <h3 class="text-[11px] font-black uppercase text-slate-600 px-1">🎯 Oportunidades y Alertas con Evidencia Real</h3>
+          <div id="v20-intel-recs" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Proveedores & Órdenes de Compra -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div class="bg-white rounded-3xl p-4 border border-slate-200 shadow-sm space-y-2.5">
+            <h3 class="font-black text-sm text-slate-900">🏭 Proveedores Reales</h3>
+            <form id="v20-supplier-form" class="grid grid-cols-3 gap-1.5">
+              <input id="sup-name" type="text" placeholder="Nombre proveedor *" class="col-span-2 p-2 rounded-xl border border-slate-200 font-bold">
+              <input id="sup-lead" type="number" min="1" value="5" title="Días de demora" placeholder="Días" class="p-2 rounded-xl border border-slate-200 font-bold text-center">
+              <input id="sup-phone" type="tel" placeholder="WhatsApp / Teléfono" class="col-span-2 p-2 rounded-xl border border-slate-200">
+              <button type="submit" class="py-2 rounded-xl bg-slate-900 text-white font-black text-[11px]">+ Agregar</button>
+            </form>
+            <div id="v20-suppliers-list" class="space-y-1.5"></div>
+          </div>
+          <div class="bg-white rounded-3xl p-4 border border-slate-200 shadow-sm space-y-2.5">
+            <h3 class="font-black text-sm text-slate-900">📦 Órdenes de Compra &amp; Recepción</h3>
+            <p class="text-[10px] text-slate-500">Al recibir una orden, el stock y el costo real de cada producto se actualizan solos.</p>
+            <div id="v20-pos-list" class="space-y-1.5"></div>
           </div>
         </div>
       </div>
@@ -3917,6 +4083,8 @@
       document.getElementById('nav-btn-audit').classList.toggle('hidden', isStaff);
       document.getElementById('nav-btn-settings').classList.toggle('hidden', isStaff);
       document.getElementById('dnav-btn-promos')?.classList.toggle('hidden', isStaff);
+      document.getElementById('dnav-btn-integrations')?.classList.toggle('hidden', isStaff);
+      document.getElementById('dnav-btn-intelligence')?.classList.toggle('hidden', isStaff);
       document.getElementById('dnav-btn-audit')?.classList.toggle('hidden', isStaff);
       document.getElementById('dnav-btn-settings')?.classList.toggle('hidden', isStaff);
       document.getElementById('btn-new-product')?.classList.toggle('hidden', isStaff);
@@ -9213,24 +9381,29 @@
     }
 
     function switchTab(tab) {
-      if (currentUser && currentUser.scope === 'staff' && (tab === 'promos' || tab === 'audit' || tab === 'settings')) {
+      if (currentUser && currentUser.scope === 'staff' && (tab === 'promos' || tab === 'integrations' || tab === 'intelligence' || tab === 'audit' || tab === 'settings')) {
         return;
       }
       state.activeTab = tab;
-      ['sale', 'dispatches', 'catalog', 'promos', 'audit', 'settings'].forEach(t => {
-        document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tab);
+      ['sale', 'dispatches', 'catalog', 'promos', 'integrations', 'intelligence', 'audit', 'settings'].forEach(t => {
+        document.getElementById(`tab-${t}`)?.classList.toggle('hidden', t !== tab);
         const b = document.getElementById(`nav-btn-${t}`);
         if (b) { b.classList.toggle('text-purple-600', t === tab); b.classList.toggle('text-slate-400', t !== tab); }
         const db = document.getElementById(`dnav-btn-${t}`);
         if (db && !db.classList.contains('hidden')) {
           db.className = t === tab
-            ? 'px-4 py-2 rounded-xl font-extrabold bg-purple-100 text-purple-900 flex items-center gap-2 transition-all'
-            : 'px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 flex items-center gap-2 transition-all';
+            ? 'px-3 py-2 rounded-xl font-extrabold bg-purple-100 text-purple-900 inline-flex items-center gap-1.5 transition-all'
+            : 'px-3 py-2 rounded-xl font-bold text-slate-600 hover:bg-purple-50 inline-flex items-center gap-1.5 transition-all';
         }
       });
       if (tab === 'dispatches') renderDispatchesList();
       if (tab === 'catalog') renderCatalogList();
       if (tab === 'promos') renderPromosTab();
+      if (tab === 'integrations') {
+        if (typeof renderIntegrationsHubTab === 'function') renderIntegrationsHubTab();
+        if (typeof renderV20StoreBuilder === 'function') renderV20StoreBuilder();
+      }
+      if (tab === 'intelligence' && typeof renderV20IntelligenceTab === 'function') renderV20IntelligenceTab();
       if (tab === 'audit') renderAuditModule();
       if (tab === 'settings') populateSettingsFields();
       lucide.createIcons();
@@ -9764,5 +9937,6 @@
       refreshAuthStatus();
     });
   </script>
+  <script src="/v20_modules.js?v=20"></script>
 </body>
 </html>
