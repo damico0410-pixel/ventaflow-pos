@@ -399,6 +399,27 @@
             </form>
           </section>
 
+          <!-- Live Direct Chat with Store / Dispatcher -->
+          <section id="buyer-chat-card" class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200/90 shadow-sm space-y-3 no-print">
+            <div class="flex items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+              <div class="flex items-center gap-2">
+                <span class="w-8 h-8 rounded-xl bg-violet-100 text-violet-700 flex items-center justify-center text-sm">💬</span>
+                <div>
+                  <h3 class="text-sm font-extrabold text-slate-900">Chat Directo con la Tienda</h3>
+                  <p class="text-[11px] text-slate-500">Escribinos ante cualquier duda o cambio en tu pedido</p>
+                </div>
+              </div>
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800">En vivo</span>
+            </div>
+            <div id="buyer-chat-messages" class="space-y-2 max-h-60 overflow-y-auto p-2 bg-slate-50 rounded-2xl border border-slate-100">
+              <p class="text-xs text-slate-400 text-center py-4">Aún no hay mensajes. ¡Escribinos si necesitás consultar algo!</p>
+            </div>
+            <form onsubmit="sendBuyerChatMessage(event)" class="flex gap-2">
+              <input type="text" id="buyer-chat-input" maxlength="600" placeholder="Escribí tu mensaje para la tienda..." class="flex-1 min-w-0 px-3.5 py-2.5 bg-slate-50 focus:bg-white border border-slate-300 rounded-xl text-sm focus:outline-none">
+              <button type="submit" id="buyer-chat-send-btn" class="px-4 py-2.5 st-grad text-white font-extrabold rounded-xl text-xs shadow-sm shrink-0">Enviar</button>
+            </form>
+          </section>
+
           <!-- Movement History Timeline -->
           <section class="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-sm space-y-4">
             <h3 class="text-xs font-extrabold uppercase tracking-wider text-slate-400">🕒 Historial de Movimientos</h3>
@@ -1057,6 +1078,7 @@
 
         syncPushButtonUI();
         fireStageChangeNotification(o, s.name);
+        loadBuyerChatMessages(o.tracking_code);
 
         // Carrier & Guide
         const shipBox = document.getElementById('shipping-info');
@@ -1255,6 +1277,67 @@
         showToast('No se pudo consultar en este momento');
       } finally {
         if (btn) { btn.disabled = false; btn.innerText = '🔄 Actualizar estado en vivo con Correo Argentino'; }
+      }
+    }
+
+    let _buyerLastMerchantMsgId = '';
+    async function loadBuyerChatMessages(tcode) {
+      if (!tcode) return;
+      try {
+        const res = await fetch(`/api/public/track/${encodeURIComponent(tcode)}/messages`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const msgs = Array.isArray(data.messages) ? data.messages : [];
+        const box = document.getElementById('buyer-chat-messages');
+        if (!box) return;
+        if (!msgs.length) {
+          box.innerHTML = '<p class="text-xs text-slate-400 text-center py-4">Aún no hay mensajes. ¡Escribinos si necesitás consultar algo!</p>';
+          return;
+        }
+        const lastMerch = [...msgs].reverse().find(m => m.sender_role === 'merchant');
+        if (lastMerch && _buyerLastMerchantMsgId && lastMerch.id !== _buyerLastMerchantMsgId) {
+          if (typeof playBuyerChime === 'function') playBuyerChime();
+          showToast(`💬 ${lastMerch.sender_name || 'Tienda'}: ${String(lastMerch.message || '').slice(0, 65)}`);
+        }
+        if (lastMerch) _buyerLastMerchantMsgId = lastMerch.id;
+        box.innerHTML = msgs.map(m => {
+          const isMe = m.sender_role === 'buyer';
+          const hhmm = m.created_at ? new Date(m.created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '';
+          return `
+            <div class="flex ${isMe ? 'justify-end' : 'justify-start'}">
+              <div class="max-w-[82%] px-3 py-2 rounded-2xl text-xs shadow-sm ${isMe ? 'bg-slate-900 text-white rounded-br-sm' : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'}">
+                <span class="text-[10px] font-bold block ${isMe ? 'text-white/70' : 'text-violet-700'}">${esc(isMe ? 'Vos' : (m.sender_name || 'Tienda'))} · ${esc(hhmm)}</span>
+                <p class="mt-0.5 leading-snug break-words">${esc(m.message)}</p>
+              </div>
+            </div>
+          `;
+        }).join('');
+        box.scrollTop = box.scrollHeight;
+      } catch {}
+    }
+
+    async function sendBuyerChatMessage(e) {
+      if (e) e.preventDefault();
+      const inp = document.getElementById('buyer-chat-input');
+      const btn = document.getElementById('buyer-chat-send-btn');
+      const txt = (inp?.value || '').trim();
+      const code = activeTrackingCode;
+      if (!txt || !code) return;
+      if (btn) btn.disabled = true;
+      try {
+        const res = await fetch(`/api/public/track/${encodeURIComponent(code)}/messages`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: txt })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'No se pudo enviar el mensaje.');
+        if (inp) inp.value = '';
+        await loadBuyerChatMessages(code);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 

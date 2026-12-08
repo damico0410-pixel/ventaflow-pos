@@ -2379,6 +2379,29 @@
     <span id="offline-sync-pill-text">Sin conexión</span>
   </button>
 
+  <!-- MODAL: CHAT INTERNO CON EL CLIENTE (EN VIVO) -->
+  <div id="modal-order-chat" style="z-index: 9000;" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 hidden no-print" onclick="if(event.target===this) closeOrderChatModal()">
+    <div style="-webkit-overflow-scrolling: touch;" class="bg-white w-full max-w-md rounded-[28px] p-4 sm:p-5 shadow-2xl space-y-3 text-xs border border-violet-200 max-h-[90vh] flex flex-col">
+      <div class="flex items-center justify-between border-b border-violet-100 pb-2 shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-extrabold text-sm text-slate-900 truncate">💬 Chat Directo con Cliente</h3>
+          <p id="chat-modal-subtitle" class="text-[11px] text-violet-700 font-bold truncate"></p>
+        </div>
+        <button type="button" onclick="closeOrderChatModal()" class="text-slate-400 p-1"><i data-lucide="x" class="w-5 h-5"></i></button>
+      </div>
+      <div class="flex gap-1.5 overflow-x-auto pb-1 shrink-0">
+        <button type="button" onclick="quickFillMerchantChat('¡Hola! Ya estamos preparando tu pedido 📦')" class="px-2.5 py-1 rounded-full bg-violet-50 hover:bg-violet-100 text-violet-900 font-bold text-[10px] shrink-0">📦 Armando</button>
+        <button type="button" onclick="quickFillMerchantChat('¿Nos confirmás si está bien tu dirección y CP?')" class="px-2.5 py-1 rounded-full bg-sky-50 hover:bg-sky-100 text-sky-900 font-bold text-[10px] shrink-0">📍 Confirmar CP</button>
+        <button type="button" onclick="quickFillMerchantChat('¡Tu paquete ya fue despachado por Correo Argentino! 🚚')" class="px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-900 font-bold text-[10px] shrink-0">🚚 Despachado</button>
+      </div>
+      <div id="merchant-chat-messages" class="space-y-2 overflow-y-auto flex-1 min-h-[180px] p-2.5 bg-slate-50 rounded-2xl border border-slate-100"></div>
+      <form onsubmit="sendMerchantChatMessage(event)" class="flex gap-1.5 shrink-0">
+        <input type="text" id="merchant-chat-input" maxlength="600" placeholder="Escribir respuesta al cliente..." class="flex-1 min-w-0 px-3 py-2 bg-slate-50 focus:bg-white border border-violet-200 rounded-xl text-xs">
+        <button type="submit" id="merchant-chat-send-btn" class="px-3.5 py-2 vf-brand-grad text-white font-extrabold rounded-xl shrink-0">Enviar</button>
+      </form>
+    </div>
+  </div>
+
   <!-- MODAL: GESTOR MAYORISTA AUTOMÁTICO (COSTO REAL + % POR ESCALA) -->
   <div id="modal-wholesale-manager" style="z-index: 9000;" class="fixed inset-0 bg-black/80 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-4 hidden no-print" onclick="if(event.target===this) closeWholesaleManagerModal()">
     <div style="-webkit-overflow-scrolling: touch;" class="bg-white w-full max-w-lg rounded-[28px] p-4 sm:p-5 shadow-2xl space-y-3.5 text-xs border border-amber-200 max-h-[92vh] overflow-y-auto">
@@ -3052,6 +3075,13 @@
               needsDispatchRefresh = true;
             } else if (prev.dispatch_status !== incoming.dispatch_status || prev.transfer_proof_url !== incoming.transfer_proof_url || prev.customer_address !== incoming.customer_address) {
               needsDispatchRefresh = true;
+            }
+            if (Number(incoming.unread_chat_count || 0) > Number(prev.unread_chat_count || 0)) {
+              needsDispatchRefresh = true;
+              playChimeSound();
+              showQuickToast(`💬 Nuevo mensaje de ${incoming.customer_name} (${incoming.folio_number})`, '💬');
+              maybeNotifyNative(`💬 Mensaje de ${incoming.customer_name}`, `Pedido ${incoming.folio_number} — tocá para responder`);
+              if (activeChatOrderId === incoming.id) loadMerchantChatMessages(incoming.id);
             }
           }
         }
@@ -4935,6 +4965,7 @@
                 ` : `
                   ${!(currentUser && currentUser.scope === 'staff') ? `<button onclick="revertOrderPaymentWithMPCheck('${safeId}')" class="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold rounded-xl text-[10px]" title="Comprobar en Mercado Pago si fue abonado o revertir a Pendiente">↩️ Revisar/Revertir Pago</button>` : ''}
                 `}
+                <button onclick="openOrderChatModal('${safeId}')" class="px-2.5 py-1 ${Number(o.unread_chat_count) > 0 ? 'bg-rose-600 text-white animate-pulse' : 'bg-violet-100 text-violet-900'} font-extrabold rounded-xl text-[10px]">💬 Chat${Number(o.unread_chat_count) > 0 ? ' (' + Number(o.unread_chat_count) + ')' : ''}</button>
                 <button onclick="copyOrderForCorreo('${safeId}')" class="px-2.5 py-1 bg-sky-50 text-sky-900 border border-sky-200 font-bold rounded-xl text-[10px]" title="Copiar destinatario y CP para pegar en Correo Argentino">📋 Copiar p/ Correo</button>
                 ${(o.dispatch_status === 'to_prepare' || o.dispatch_status === 'preparing') ? `<button onclick="openPackVerifyModal('${safeId}')" class="px-2.5 py-1 bg-emerald-100 text-emerald-950 font-extrabold rounded-xl text-[10px]">📸 Armar / Foto</button>` : ''}
                 ${o.packing_photo_url ? `<span class="px-2 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold rounded-xl text-[10px]">📸 Con foto</span>` : ''}
@@ -5883,6 +5914,78 @@
         showQuickToast(`Pedido ${o.folio_number} revertido a Pendiente de abono`, '↩️');
       } catch (err) {
         alert(err.message);
+      }
+    }
+
+    let activeChatOrderId = '';
+    async function openOrderChatModal(orderId) {
+      const o = state.orders.find(x => x.id === orderId);
+      if (!o) return;
+      activeChatOrderId = orderId;
+      const sub = document.getElementById('chat-modal-subtitle');
+      if (sub) sub.innerText = `${o.folio_number} • ${o.customer_name} (${o.tracking_code})`;
+      document.getElementById('modal-order-chat').classList.remove('hidden');
+      lucide.createIcons();
+      await loadMerchantChatMessages(orderId);
+      o.unread_chat_count = 0;
+      renderDispatchesList();
+    }
+
+    function closeOrderChatModal() {
+      activeChatOrderId = '';
+      document.getElementById('modal-order-chat').classList.add('hidden');
+    }
+
+    function quickFillMerchantChat(text) {
+      const inp = document.getElementById('merchant-chat-input');
+      if (inp) { inp.value = text; inp.focus(); }
+    }
+
+    async function loadMerchantChatMessages(orderId) {
+      const box = document.getElementById('merchant-chat-messages');
+      if (!box) return;
+      try {
+        const res = await api(`/api/orders/${encodeURIComponent(orderId)}/messages`);
+        const msgs = Array.isArray(res.messages) ? res.messages : [];
+        if (!msgs.length) {
+          box.innerHTML = '<p class="text-slate-400 text-center py-6">Sin mensajes todavía. Escribí abajo para iniciar el chat con tu cliente.</p>';
+          return;
+        }
+        box.innerHTML = msgs.map(m => {
+          const isMe = m.sender_role === 'merchant';
+          const hhmm = m.created_at ? new Date(m.created_at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }) : '';
+          return `
+            <div class="flex ${isMe ? 'justify-end' : 'justify-start'}">
+              <div class="max-w-[82%] px-3 py-2 rounded-2xl text-xs shadow-sm ${isMe ? 'bg-violet-700 text-white rounded-br-sm' : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'}">
+                <span class="text-[10px] font-bold block ${isMe ? 'text-white/75' : 'text-violet-700'}">${esc(isMe ? 'Tienda' : (m.sender_name || 'Cliente'))} · ${esc(hhmm)}</span>
+                <p class="mt-0.5 leading-snug break-words">${esc(m.message)}</p>
+              </div>
+            </div>
+          `;
+        }).join('');
+        box.scrollTop = box.scrollHeight;
+      } catch {}
+    }
+
+    async function sendMerchantChatMessage(e) {
+      if (e) e.preventDefault();
+      if (!activeChatOrderId) return;
+      const inp = document.getElementById('merchant-chat-input');
+      const btn = document.getElementById('merchant-chat-send-btn');
+      const txt = (inp?.value || '').trim();
+      if (!txt) return;
+      if (btn) btn.disabled = true;
+      try {
+        await api(`/api/orders/${encodeURIComponent(activeChatOrderId)}/messages`, {
+          method: 'POST',
+          body: JSON.stringify({ message: txt })
+        });
+        if (inp) inp.value = '';
+        await loadMerchantChatMessages(activeChatOrderId);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 

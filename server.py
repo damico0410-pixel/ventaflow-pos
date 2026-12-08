@@ -940,6 +940,19 @@ def init_db():
             updated_at TEXT NOT NULL,
             FOREIGN KEY (user_id) REFERENCES users(id)
         );
+
+        CREATE TABLE IF NOT EXISTS order_messages (
+            id TEXT PRIMARY KEY,
+            order_id TEXT NOT NULL,
+            user_id INTEGER NOT NULL,
+            sender_role TEXT NOT NULL,
+            sender_name TEXT DEFAULT '',
+            message TEXT NOT NULL,
+            read_by_merchant INTEGER DEFAULT 0,
+            read_by_buyer INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id)
+        );
     ''')
     conn.commit()
 
@@ -1035,6 +1048,7 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_customers_user_phone ON customers (user_id, phone)",
         "CREATE INDEX IF NOT EXISTS idx_waitlist_user_prod ON stock_waitlist (user_id, product_id)",
         "CREATE INDEX IF NOT EXISTS idx_abandoned_user ON abandoned_carts (user_id, updated_at DESC)",
+        "CREATE INDEX IF NOT EXISTS idx_order_msgs_order ON order_messages (order_id, created_at ASC)",
         "CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions (token)",
     ]
     for idx_sql in db_indexes:
@@ -3105,7 +3119,16 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
 
                 prof_dict = sanitize_profile_for_client(profile, conn, is_staff=is_staff)
                 prods_list = [slim_product_for_client(dict(p)) for p in products]
-                orders_list = [slim_order_for_client(dict(o), conn) for o in orders]
+                unread_rows = conn.execute(
+                    "SELECT order_id, COUNT(*) AS cnt FROM order_messages WHERE user_id = ? AND sender_role = 'buyer' AND read_by_merchant = 0 GROUP BY order_id",
+                    (user['id'],)
+                ).fetchall()
+                unread_map = {r['order_id']: int(r['cnt'] or 0) for r in unread_rows}
+                orders_list = []
+                for o in orders:
+                    od = slim_order_for_client(dict(o), conn)
+                    od['unread_chat_count'] = unread_map.get(od['id'], 0)
+                    orders_list.append(od)
                 expenses_list = [dict(e) for e in expenses]
                 waitlist_list = [dict(w) for w in waitlist_rows]
                 abandoned_list = [dict(a) for a in abandoned_rows]
@@ -3128,6 +3151,26 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'waitlist': waitlist_list,
                     'abandoned_carts': abandoned_list
                 })
+            finally:
+                conn.close()
+            return
+
+        # Chat interno del pedido (Dueño/Despachante)
+        if path.startswith('/api/orders/') and path.endswith('/messages'):
+            order_id = path.split('/')[3]
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                order = conn.execute('SELECT id, tracking_code, folio_number, customer_name FROM orders WHERE id = ? AND user_id = ?', (order_id, user['id'])).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                conn.execute("UPDATE order_messages SET read_by_merchant = 1 WHERE order_id = ? AND user_id = ? AND sender_role = 'buyer'", (order_id, user['id']))
+                conn.commit()
+                msgs = conn.execute('SELECT * FROM order_messages WHERE order_id = ? ORDER BY created_at ASC LIMIT 200', (order_id,)).fetchall()
+                self.send_json(200, {'ok': True, 'messages': [dict(m) for m in msgs]})
             finally:
                 conn.close()
             return
@@ -3168,6 +3211,21 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                                         )
                                         newly_paid_ids.append(po['id'])
                                         notify_order_realtime(po['tracking_code'])
+                                        send_web_push_async(
+                                            user_id=user['id'],
+                                            title=f"⚡ Pago Aprobado #{po['order_number']}",
+                                            body=f"{po['customer_name'] or 'Cliente'} abonó ${float(po['total'] or 0):.2f} por Mercado Pago. Priorizado en Despacho.",
+                                            url='/?tab=dispatches',
+                                            tag=f"paid-{po['id']}"
+                                        )
+                                        if po['tracking_code']:
+                                            send_web_push_async(
+                                                tracking_code=po['tracking_code'],
+                                                title=f"✅ ¡Pago confirmado! Pedido #{po['order_number']}",
+                                                body="Tu pago fue verificado y tu pedido pasó a despacho prioritario.",
+                                                url=f"/seguimiento.html?code={po['tracking_code']}",
+                                                tag=f"buyer-paid-{po['id']}"
+                                            )
                             if newly_paid_ids:
                                 conn.commit()
                         except Exception:
@@ -3177,11 +3235,19 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     'SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 60',
                     (user['id'],)
                 ).fetchall()
-                out_orders = [dict(o) for o in recent_orders]
-                if is_staff:
-                    for o in out_orders:
-                        o['total_cost'] = 0
-                        o['net_profit'] = 0
+                unread_rows = conn.execute(
+                    "SELECT order_id, COUNT(*) AS cnt FROM order_messages WHERE user_id = ? AND sender_role = 'buyer' AND read_by_merchant = 0 GROUP BY order_id",
+                    (user['id'],)
+                ).fetchall()
+                unread_map = {r['order_id']: int(r['cnt'] or 0) for r in unread_rows}
+                out_orders = []
+                for o in recent_orders:
+                    od = slim_order_for_client(dict(o), conn)
+                    od['unread_chat_count'] = unread_map.get(od['id'], 0)
+                    if is_staff:
+                        od['total_cost'] = 0
+                        od['net_profit'] = 0
+                    out_orders.append(od)
                 self.send_json(200, {'orders': out_orders, 'newly_paid_ids': newly_paid_ids})
             finally:
                 conn.close()
@@ -3368,6 +3434,23 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                         lst.remove(ev)
                     if lst is not None and not lst:
                         _ORDER_SSE_WAITERS.pop(tcode, None)
+            return
+
+        # Chat interno público del cliente por tracking_code
+        if path.startswith('/api/public/track/') and path.endswith('/messages'):
+            tcode = re.sub(r'[^A-Z0-9\-]', '', path.split('/')[4].strip().upper())[:24]
+            conn = get_db()
+            try:
+                order = conn.execute('SELECT id, user_id, tracking_code FROM orders WHERE tracking_code = ?', (tcode,)).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                conn.execute("UPDATE order_messages SET read_by_buyer = 1 WHERE order_id = ? AND sender_role = 'merchant'", (order['id'],))
+                conn.commit()
+                msgs = conn.execute('SELECT id, sender_role, sender_name, message, created_at FROM order_messages WHERE order_id = ? ORDER BY created_at ASC LIMIT 200', (order['id'],)).fetchall()
+                self.send_json(200, {'ok': True, 'messages': [dict(m) for m in msgs]})
+            finally:
+                conn.close()
             return
 
         if path.startswith('/api/public/track/'):
@@ -5175,6 +5258,81 @@ class SaaSHandler(http.server.BaseHTTPRequestHandler):
                     if cur_st == 'preparing' and checked == 1:
                         send_web_push_async(tracking_code=updated['tracking_code'], title='🧑‍🔧 ¡Estamos armando tu paquete!', body=f"Controlando unidades de tu pedido {updated['folio_number']} en vivo.", url=f"/seguimiento.html?code={updated['tracking_code']}", tag=f"vf-{updated['tracking_code']}")
                 self.send_json(200, {'ok': True, 'order': dict(updated)})
+            finally:
+                conn.close()
+            return
+
+        # Enviar mensaje en chat interno (Dueño/Despachante -> Cliente)
+        if path.startswith('/api/orders/') and path.endswith('/messages'):
+            order_id = path.split('/')[3]
+            conn = get_db()
+            try:
+                user, _ = self.require_active_user(conn)
+                if not user:
+                    return
+                order = conn.execute('SELECT * FROM orders WHERE id = ? AND user_id = ?', (order_id, user['id'])).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                msg_txt = (body.get('message') or '').strip()[:800]
+                if not msg_txt:
+                    self.send_json(400, {'error': 'Escribe un mensaje.'})
+                    return
+                prof = conn.execute('SELECT name FROM store_profiles WHERE user_id = ?', (user['id'],)).fetchone()
+                sname = (prof['name'] if prof and prof['name'] else 'Tienda')[:60]
+                mid = 'msg_' + secrets.token_hex(6)
+                now_ts = utc_now().isoformat()
+                conn.execute(
+                    'INSERT INTO order_messages (id, order_id, user_id, sender_role, sender_name, message, read_by_merchant, read_by_buyer, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, 0, ?)',
+                    (mid, order['id'], user['id'], 'merchant', sname, msg_txt, now_ts)
+                )
+                conn.commit()
+                notify_order_realtime(order['tracking_code'])
+                send_web_push_async(
+                    tracking_code=order['tracking_code'],
+                    title=f"💬 {sname} ({order['folio_number']})",
+                    body=msg_txt[:140],
+                    url=f"/seguimiento.html?code={order['tracking_code']}",
+                    tag=f"vf-chat-{order['tracking_code']}"
+                )
+                self.send_json(201, {'ok': True, 'message': {'id': mid, 'order_id': order['id'], 'sender_role': 'merchant', 'sender_name': sname, 'message': msg_txt, 'created_at': now_ts}})
+            finally:
+                conn.close()
+            return
+
+        # Enviar mensaje en chat interno (Cliente -> Dueño/Despachante)
+        if path.startswith('/api/public/track/') and path.endswith('/messages'):
+            if not SHIELD.check_rate('pub_chat', ip, limit=20, window_sec=60):
+                self.send_json(429, {'error': 'Demasiados mensajes seguidos. Aguarda unos segundos.'})
+                return
+            tcode = re.sub(r'[^A-Z0-9\-]', '', path.split('/')[4].strip().upper())[:24]
+            msg_txt = (body.get('message') or '').strip()[:800]
+            if not msg_txt:
+                self.send_json(400, {'error': 'Escribe un mensaje.'})
+                return
+            conn = get_db()
+            try:
+                order = conn.execute('SELECT * FROM orders WHERE tracking_code = ?', (tcode,)).fetchone()
+                if not order:
+                    self.send_json(404, {'error': 'Pedido no encontrado'})
+                    return
+                mid = 'msg_' + secrets.token_hex(6)
+                now_ts = utc_now().isoformat()
+                cname = (order['customer_name'] or 'Cliente')[:60]
+                conn.execute(
+                    'INSERT INTO order_messages (id, order_id, user_id, sender_role, sender_name, message, read_by_merchant, read_by_buyer, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?)',
+                    (mid, order['id'], order['user_id'], 'buyer', cname, msg_txt, now_ts)
+                )
+                conn.commit()
+                notify_order_realtime(order['tracking_code'])
+                send_web_push_async(
+                    user_id=order['user_id'],
+                    title=f"💬 {cname} ({order['folio_number']})",
+                    body=msg_txt[:140],
+                    url='/index.html',
+                    tag=f"vf-chat-{order['id']}"
+                )
+                self.send_json(201, {'ok': True, 'message': {'id': mid, 'order_id': order['id'], 'sender_role': 'buyer', 'sender_name': cname, 'message': msg_txt, 'created_at': now_ts}})
             finally:
                 conn.close()
             return
